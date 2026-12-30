@@ -1,7 +1,7 @@
 // Exercise library access and display helpers.
 
 /** Shown in the account sheet so it's easy to tell which version a device runs. */
-export const VERSION = '2026.12.30.3';
+export const VERSION = '2026.12.30.4';
 
 import { EXERCISES, EQUIPMENT } from './data/exercises.js';
 import { perSideAmount } from './generator.js';

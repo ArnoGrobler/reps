@@ -89,6 +89,86 @@ for side, s in (('Left', 'L'), ('Right', 'R')):
     share = smooth(0.25, 0.75, t); W[:, ti] = W[:, fi] * share; W[:, fi] *= 1 - share
 W /= np.maximum(W.sum(1, keepdims=True), 1e-9)
 
+# ---------- Bare hips: no briefs, just plain, smooth body, like a shop mannequin ----------
+# The briefs are a second surface about 1 cm outside a complete body, and split from it when he bends.
+PX = 2048
+skin = np.frombuffer(subprocess.run(['ffmpeg', '-v', 'error', '-i', f'{SRC}/textures/Personagem_BaseColor.png', '-vf', f'scale={PX}:{PX}:flags=lanczos', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True).stdout, 'u1').reshape(PX, PX, 3).astype(float)
+def layout(size):
+    start = np.concatenate([[0], np.cumsum(size)[:-1]]); face = np.repeat(np.arange(len(size)), size); pos = np.arange(size.sum()) - start[face]
+    return start, face, start[face] + (pos + 1) % size[face]
+texel = lambda uv: tuple(np.clip((uv[:, ::-1] * PX).astype(int), 0, PX - 1).T)
+# Take the briefs off: the largest surface, joined edge to edge, that lies wholly around the hips
+start, face, nxt = layout(size); _, inv, cnt = np.unique(np.sort(np.stack([corner, corner[nxt]], 1), 1), axis=0, return_inverse=True, return_counts=True); inv = inv.reshape(-1)
+by = face[np.argsort(inv, kind='stable')]; two = np.concatenate([[0], np.cumsum(cnt)[:-1]])[cnt == 2]; fa, fb = by[two], by[two + 1]; part_ = np.arange(len(size))
+while True:
+    m = np.minimum(part_[fa], part_[fb]); r = part_.copy(); np.minimum.at(r, fa, m); np.minimum.at(r, fb, m); r = r[r]
+    if (r == part_).all(): break
+    part_ = r
+fy = np.bincount(face, weights=P[corner, 1]) / size; ids, count = np.unique(part_, return_counts=True)
+briefs = max((c, g) for g, c in zip(ids, count) if fy[part_ == g].min() > 0.75 and fy[part_ == g].max() < 1.15 and np.abs(P[corner[part_[face] == g], 0]).max() < 0.25)[1]
+bare = part_ != briefs; print('briefs removed:', int((~bare).sum()), 'faces of', len(size)); corner, cuv, size = corner[bare[face]], cuv[bare[face]], size[bare]
+kept = np.unique(corner); renum = np.zeros(len(P), int); renum[kept] = np.arange(len(kept)); corner = renum[corner]; P, W = P[kept], W[kept]
+# Close the pinholes they were hiding: walk each open edge loop and fill it
+start, face, nxt = layout(size); edges = set(zip(corner.tolist(), corner[nxt].tolist())); follow = {}
+for i, (p, q) in enumerate(zip(corner.tolist(), corner[nxt].tolist())):
+    if (q, p) not in edges and 0.74 < P[p, 1] < 1.16 and abs(P[p, 0]) < 0.26: follow.setdefault(p, []).append((q, i))
+loops = []
+while follow:
+    first = p = next(iter(follow)); loop = []
+    while p in follow:
+        q, i = follow[p].pop(); loop.append((p, i))
+        if not follow[p]: del follow[p]
+        p = q
+        if p == first: break
+    if p == first and 3 <= len(loop) <= 60: loops.append(loop)
+for loop in loops:
+    ids = [x[0] for x in loop]; c = len(P); P = np.concatenate([P, P[ids].mean(0)[None]]); W = np.concatenate([W, W[ids].mean(0)[None]])
+    for (p, i), (q, _) in zip(loop, loop[1:] + loop[:1]): corner = np.concatenate([corner, [q, p, c]]); cuv = np.concatenate([cuv, cuv[[i] * 3]]); size = np.append(size, 3)
+print('pinholes closed:', [(len(l), P[[x[0] for x in l]].mean(0).round(3).tolist()) for l in loops])
+start, face, nxt = layout(size); link = np.unique(np.sort(np.stack([corner, corner[nxt]], 1), 1), axis=0); link = np.concatenate([link, link[:, ::-1]]); links_n = np.maximum(np.bincount(link[:, 0], minlength=len(P)), 1)
+mean = lambda A: np.stack([np.bincount(link[:, 0], weights=A[link[:, 1], c], minlength=len(P)) for c in range(A.shape[1])], 1) / links_n[:, None]
+def grow(m, rings):
+    for _ in range(rings): m = m | (np.bincount(link[:, 0], weights=m[link[:, 1]], minlength=len(P)) > 0)
+    return m
+# The skin that was under them is painted black. Cloth is dark and grey; skin in shadow is dark but brown
+fcol = skin[texel(np.stack([np.bincount(face, weights=cuv[:, c]) for c in (0, 1)], 1) / size[:, None])]; fmid = np.stack([np.bincount(face, weights=P[corner, c]) for c in range(3)], 1) / size[:, None]
+cloth_f = (fcol.mean(1) < 85) & (np.ptp(fcol, axis=1) < 26) & (fmid[:, 1] > 0.76) & (fmid[:, 1] < 1.14) & (np.abs(fmid[:, 0]) < 0.24)
+cloth = np.zeros(len(P), bool); cloth[corner[cloth_f[face]]] = True; cloth = ~grow(~grow(cloth, 2), 2)
+soft = grow(cloth, 3).astype(float)[:, None]
+for _ in range(4): soft = mean(soft)
+for _ in range(60): P = P + (mean(P) - P) * 0.50 * soft; P = P - (mean(P) - P) * 0.515 * soft                      # smooth and plain, same volume
+for _ in range(6): W = W + (mean(W) - W) * 0.5 * soft                                                              # and it bends as one piece
+W /= W.sum(1, keepdims=True)
+# His own skin tone, spread inward from the skin around it
+keep = ~grow(cloth, 4); tone = np.stack([np.bincount(corner, weights=skin[texel(cuv)][:, c], minlength=len(P)) for c in range(3)], 1) / np.maximum(np.bincount(corner, minlength=len(P)), 1)[:, None]
+ring = grow(~keep, 4) & keep & (tone.mean(1) > 95); base = np.median(tone[ring], 0); fill = np.where(keep[:, None], tone, base)
+for _ in range(2500): fill = np.where(keep[:, None], fill, mean(fill))
+fill = np.where(keep[:, None], tone, fill * 0.45 + base * 0.55); cover = grow(cloth, 3).astype(float)[:, None]
+for _ in range(3): cover = np.maximum(mean(cover), cloth[:, None])
+paint = np.where((np.bincount(face, weights=cover[corner, 0]) > 0.01))[0]; painted = np.zeros(len(size), bool); painted[paint] = True
+def raster(fs, spread, visit):
+    for f in fs:
+        idx = np.arange(start[f], start[f] + size[f])
+        for j in range(1, size[f] - 1):
+            t = idx[[0, j, j + 1]]; q = cuv[t] * PX - 0.5; d = (q[1, 0] - q[0, 0]) * (q[2, 1] - q[0, 1]) - (q[2, 0] - q[0, 0]) * (q[1, 1] - q[0, 1])
+            if abs(d) < 1e-6: continue
+            x0, y0 = np.maximum(np.floor(q.min(0) - spread).astype(int), 0); x1, y1 = np.minimum(np.ceil(q.max(0) + spread).astype(int), PX - 1)
+            if x1 < x0 or y1 < y0: continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1)); l1 = ((gx - q[0, 0]) * (q[2, 1] - q[0, 1]) - (q[2, 0] - q[0, 0]) * (gy - q[0, 1])) / d; l2 = ((q[1, 0] - q[0, 0]) * (gy - q[0, 1]) - (gx - q[0, 0]) * (q[1, 1] - q[0, 1])) / d
+            L = np.stack([1 - l1 - l2, l1, l2], -1); edge = np.array([np.linalg.norm(q[(m + 1) % 3] - q[(m + 2) % 3]) for m in range(3)]) / abs(d)   # weight lost per pixel outside
+            hit = (L >= -spread * edge - 1e-6).all(-1); visit(gy[hit], gx[hit], np.clip(L[hit], 0, 1), corner[t])
+taken = np.zeros((PX, PX), bool)
+def others(y, x, L, t): taken[y, x] = True
+raster(np.where(~painted)[0], 0, others); result, grain = skin.copy(), np.random.default_rng(3).normal(0, 2.2, (PX, PX, 1))
+def colour(spill):
+    def visit(y, x, L, t):
+        if spill: ok = ~taken[y, x]; y, x, L = y[ok], x[ok], L[ok]
+        L = L / L.sum(1, keepdims=True); m = np.clip(L @ cover[t], 0, 1); result[y, x] = skin[y, x] * (1 - m) + (L @ fill[t] + grain[y, x]) * m
+        if not spill: taken[y, x] = True
+    return visit
+raster(paint, 0, colour(False)); raster(paint, 5, colour(True)); skin = np.clip(result, 0, 255)
+print('repainted', int(cloth.sum()), 'points in skin tone', base.round())
+
 # ---------- One Catmull-Clark step: smoother outlines, finer borders for the muscle colours ----------
 start = np.concatenate([[0], np.cumsum(size)[:-1]]); face = np.repeat(np.arange(len(size)), size); pos = np.arange(len(corner)) - start[face]
 nxt = start[face] + (pos + 1) % size[face]; prv = start[face] + (pos - 1) % size[face]; n, f = len(P), len(size)
@@ -155,8 +235,8 @@ sx = JOINT['armL'][0]; u = ax_ / sx                                             
 is_front, is_back = smooth(-0.05, 0.15, front_n), smooth(0.05, -0.15, front_n)
 pec_low = 0.565 + 0.10 * smooth(0.55, 1.05, u); pec_top = 0.915 - 0.10 * smooth(0.45, 1.05, u)
 put('chest', torso * is_front * smooth(pec_low - 0.018, pec_low + 0.018, v) * (1 - smooth(pec_top - 0.03, pec_top + 0.03, v)) * band(u, 0.05, 1.02, 0.03))
-ab_edge = 0.34 + 0.12 * smooth(0.10, 0.40, v) - 0.03 * smooth(0.42, 0.56, v)
-put('abs', torso * is_front * band(v, 0.02, 0.555 + 0.045 * smooth(0.05, 0.4, u), 0.025) * (1 - smooth(ab_edge - 0.02, ab_edge + 0.05, u)))
+ab_edge = 0.10 + 0.24 * smooth(-0.10, 0.16, v) + 0.12 * smooth(0.10, 0.40, v) - 0.03 * smooth(0.42, 0.56, v)   # narrows to a V at the bottom
+put('abs', torso * is_front * band(v, -0.03, 0.555 + 0.045 * smooth(0.05, 0.4, u), 0.025) * (1 - smooth(ab_edge - 0.02, ab_edge + 0.05, u)))
 put('obliques', torso * band(v, 0.11 + 0.10 * smooth(0.45, 0.9, u), 0.50 - 0.10 * smooth(0.6, 1.0, u), 0.05) * smooth(ab_edge - 0.03, ab_edge + 0.02, u) * smooth(-0.35, 0.0, front_n))
 low_edge, high_edge = 0.17 + 0.25 * smooth(0.12, 0.80, u), 0.50 + 0.26 * u       # a V from the low spine up to the armpit
 put('lats', torso * smooth(0.12, -0.08, front_n - 0.45 * smooth(0.45, 0.62, v) * smooth(0.7, 0.95, u)) * smooth(-0.03, 0.03, v - low_edge) * (1 - smooth(-0.025, 0.025, v - high_edge)) * smooth(0.07, 0.14, u))
@@ -233,6 +313,6 @@ for k_, a in arrays:
     blob += b'\0' * (-len(blob) % 4); head['arrays'][k_] = [len(blob), a.size]; blob += a.tobytes()
 h = json.dumps(head, separators=(',', ':')).encode(); h += b' ' * (-len(h) % 4)
 open(OUT + '/man.bin', 'wb').write(gzip.compress(struct.pack('<I', len(h)) + h + blob, 9, mtime=0))
-for pic, out, px in (('Personagem_BaseColor', 'skin', 2048), ('Olho_BaseColor', 'eye', 256)):
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{SRC}/textures/{pic}.png', '-vf', f'scale={px}:-1:flags=lanczos', '-q:v', '3', f'{OUT}/{out}.jpg'], check=True)
+subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{PX}x{PX}', '-i', '-', '-q:v', '3', f'{OUT}/skin.jpg'], input=skin.round().astype('u1').tobytes(), check=True)
+subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{SRC}/textures/Olho_BaseColor.png', '-vf', 'scale=256:-1:flags=lanczos', '-q:v', '3', f'{OUT}/eye.jpg'], check=True)
 print(len(Pv), 'vertices', len(tri), 'triangles', os.path.getsize(OUT + '/man.bin'), 'bytes')
