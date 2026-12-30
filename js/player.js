@@ -715,7 +715,7 @@ function runView() {
 function controls(st, { ready, rest, work }) {
   const paced = S.mode !== 'timed' && work;
   const timing = !!(S.pacedEndsAt || S.pacedRemaining != null);
-  const pill = (action, small, big, off = false, more = '') => `<button class="ws-pill" data-action="${action}" ${off ? 'disabled' : ''} ${more}><small>${esc(small)}</small><b class="truncate">${esc(big)}</b></button>`;
+  const pill = (action, small, big, off = false, more = '') => `<button class="ws-pill" data-action="${action}" ${off ? 'disabled' : ''} ${more}><small>${esc(small)}</small><b class="${big.length > 9 ? 'long' : ''}">${esc(big)}</b></button>`;
   // Back goes to the previous set (from a rest, the set just finished)
   let j = S.i - 1; while (j > 0 && S.steps[j].kind !== 'work') j--;
   const backTo = j >= 0 && !ready ? S.steps[j] : null;

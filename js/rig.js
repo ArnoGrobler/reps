@@ -61,6 +61,13 @@ export function makeRig(J, BONES) {
     legs[s] = { th, sh, l1: len(th), l2: len(sh), ball: sub(J[`toe${s}`], J[`foot${s}`]) };
   }
 
+  const EASE = 0.012;   // metres over which the hips slow down near a straight leg
+  const footing = (s, pose) => {
+    const sg = s === 'L' ? 1 : -1, f = pose[`foot${s}`] || pose.feet, ball = legs[s].ball;
+    const yaw = turn([0, 1, 0], (f.out || 0) * sg), qf = qMul(yaw, turn([1, 0, 0], f.heel || 0)), flat = [f.at[0] * sg, (f.at[1] || 0) + J[`foot${s}`][1], f.at[2]];
+    return { yaw, qf, ankle: sub(add(flat, rotate(yaw, ball)), rotate(qf, ball)) };   // the heel lifts around the ball of the foot
+  };
+
   /** pose → { bone: { q, p } } plus the grip point and rotation of each hand */
   return function solve(pose) {
     const B = {}, put = (b, q, p) => { B[b] = { q, p }; return B[b]; };
@@ -68,7 +75,12 @@ export function makeRig(J, BONES) {
     const local = (b, parent, e, k = 1) => child(b, parent, qMul(B[parent].q, euler(e.map((v) => (v || 0) * k))));
 
     // Trunk: the bend is shared between three joints; the head can hold its own angle to the floor
-    put('pelvis', euler(pose.hips.turn), add(J.pelvis, pose.hips.at));
+    const at = add(J.pelvis, pose.hips.at), lean = euler(pose.hips.turn), step = { L: footing('L', pose), R: footing('R', pose) };
+    if (pose.stands) for (const s of ['L', 'R']) {   // recorded hips can rise past what his legs reach: ease off before the knee locks
+      const L = legs[s], h = add(at, rotate(lean, sub(J[`thigh${s}`], J.pelvis))), a = step[s].ankle, full = (L.l1 + L.l2) * 0.993;
+      const most = a[1] + Math.sqrt(Math.max(0, full * full - (h[0] - a[0]) ** 2 - (h[2] - a[2]) ** 2)); at[1] -= EASE * Math.log1p(Math.exp((h[1] - most) / EASE));
+    }
+    put('pelvis', lean, at);
     const back = [0, 1, 2].map((i) => pose.back?.[i] || 0);
     local('spine1', 'pelvis', back, 0.3); local('spine2', 'spine1', back, 0.35); local('chest', 'spine2', back, 0.35);
     const look = [0, 1, 2].map((i) => pose.head?.[i] || 0);
@@ -114,9 +126,7 @@ export function makeRig(J, BONES) {
 
     for (const s of ['L', 'R']) {
       const sg = s === 'L' ? 1 : -1, L = legs[s], f = pose[`foot${s}`] || pose.feet;
-      const yaw = turn([0, 1, 0], (f.out || 0) * sg), heel = turn([1, 0, 0], f.heel || 0);
-      const flat = add([f.at[0] * sg, (f.at[1] || 0) + J[`foot${s}`][1], f.at[2]], [0, 0, 0]);
-      const qf = qMul(yaw, heel), ball = add(flat, rotate(yaw, L.ball)), ankle = sub(ball, rotate(qf, L.ball));   // the heel lifts around the ball of the foot
+      const { yaw, qf, ankle } = step[s];
       const hip = add(B.pelvis.p, rotate(B.pelvis.q, sub(J[`thigh${s}`], J.pelvis)));
       const knee = f.knee ? [f.knee[0] * sg, f.knee[1], f.knee[2]] : rotate(yaw, [0, 0, 1]);
       const g = bend(hip, ankle, L.l1, L.l2, knee), up = sub(g.mid, hip), low = sub(g.end, g.mid);
@@ -153,6 +163,22 @@ export function flow(frames) {
     const h = gap[i], x = Math.min(1, ((p - t[i] + 1) % 1) / h), x2 = x * x, x3 = x2 * x, j = (i + 1) % n;
     for (const k of tracks) k.into[k.key] = k.y[i] * (2 * x3 - 3 * x2 + 1) + k.speed[i] * h * (x3 - 2 * x2 + x) + k.y[j] * (3 * x2 - 2 * x3) + k.speed[j] * h * (x3 - x2);
     return pose;
+  };
+}
+
+/**
+ * Movement recorded from a person (js/motions.js) → phase → pose. `hold` is what the exercise adds:
+ * hands, feet and where he stands. The recorded reps take turns, so 0.5 and 1.5 differ a little.
+ */
+export function recorded({ reps }, hold) {
+  const n = reps[0].length, r = reps.length, sample = (i) => { const k = ((i % (n * r)) + n * r) % (n * r); return reps[Math.floor(k / n)][k % n]; };
+  const { stand = [0, 0, 0], feet, ...hands } = hold;
+  const foot = (knee) => ({ ...feet, knee: [Math.sin((feet.out + knee) * RAD), 0, Math.cos((feet.out + knee) * RAD)] });
+  return (phase) => {
+    const f = phase * n, i = Math.floor(f), t = f - i, [a, b, c, d] = [sample(i - 1), sample(i), sample(i + 1), sample(i + 2)];
+    const v = b.map((_, k) => b[k] + 0.5 * t * (c[k] - a[k] + t * (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k] + t * (3 * (b[k] - c[k]) + d[k] - a[k]))));   // smooth between samples
+    const deg = (at) => [v[at] / 10, v[at + 1] / 10, v[at + 2] / 10];
+    return { ...hands, stands: true, hips: { at: [stand[0] + v[0] / 1000, stand[1] + v[1] / 1000, stand[2] + v[2] / 1000], turn: deg(3) }, back: deg(6), head: deg(9), footL: foot(v[12] / 10), footR: foot(v[13] / 10) };
   };
 }
 

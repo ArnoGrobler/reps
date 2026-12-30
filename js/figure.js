@@ -1,8 +1,9 @@
 // The 3D man on the workout screen: loads figure/man.bin, poses him with rig.js and draws him
 // with WebGL 2. The files in figure/ are made by tools/build-figure.py.
 
-import { makeRig, flow, alive, rotate, add, sub, mul, unit, cross } from './rig.js';
+import { makeRig, flow, recorded, alive, rotate, add, sub, mul, unit, cross } from './rig.js';
 import { MOVES, REGIONS } from './moves.js';
+import { MOTIONS } from './motions.js';
 
 export const hasFigure = (exId) => !!MOVES[exId];
 
@@ -204,7 +205,7 @@ export async function createFigure(canvas) {
   function setMove(exId) {
     if (exId === moveId) return;
     moveId = exId; move = MOVES[exId] || null;
-    if (move) { paintMuscles(move.red, move.yellow); poseAt = flow(move.frames); }
+    if (move) { paintMuscles(move.red, move.yellow); poseAt = move.motion ? recorded(MOTIONS[move.motion], move.hold) : flow(move.frames); }
   }
 
   /** Draw him `phase` reps in (2.5 = halfway through the third); view.sec: seconds per rep. view adds to the move's own camera: { turn, up, far, glow },
@@ -214,7 +215,7 @@ export async function createFigure(canvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
     if (!W || !H) return;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-    const pose = alive(poseAt(phase), phase, view.sec, move.calm), solved = model.solve(pose);
+    const pose = move.motion ? poseAt(phase) : alive(poseAt(phase), phase, view.sec, move.calm), solved = model.solve(pose);
     BONES.forEach((b, i) => {
       const { q, p } = solved.bones[b], x = rotate(q, [1, 0, 0]), y = rotate(q, [0, 1, 0]), z = rotate(q, [0, 0, 1]), t = sub(p, rotate(q, J[b]));
       for (let r = 0; r < 3; r++) boneData.set([x[r], y[r], z[r], t[r]], i * 12 + r * 4);

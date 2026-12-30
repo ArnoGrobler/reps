@@ -4,7 +4,7 @@
 const CACHE = 'reps-v17';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/icons.js', './js/photos.js', './js/stage.js', './js/figure.js', './js/rig.js', './js/moves.js', './js/ui.js', './js/store.js', './js/dates.js', './js/data.js',
+  './js/app.js', './js/icons.js', './js/photos.js', './js/stage.js', './js/figure.js', './js/rig.js', './js/moves.js', './js/motions.js', './js/ui.js', './js/store.js', './js/dates.js', './js/data.js',
   './js/generator.js', './js/audio.js', './js/player.js', './js/wizard.js', './js/sync.js', './js/data/exercises.js', './js/data/templates.js',
   './js/views/today.js', './js/views/calendar.js', './js/views/plan.js', './js/views/library.js',
   './js/views/day.js', './js/views/editor.js', './js/views/settings.js', './js/views/profiles.js', './js/views/sync.js', './js/views/proven.js', './js/views/activity.js',
