@@ -266,7 +266,7 @@ export const EXERCISES = [
     description: "Cat-cow with the legs crossed and the hands turned around, circling the hips. It loosens the hips, the lower back and the wrists at once.",
     steps: [
       "Start on hands and knees, then cross one shin over the other behind you.",
-      "Turn your hands around so the fingers point back toward your knees, palms flat.",
+      "Turn your hands around so the fingers point back toward your knees, palms flat. Your elbows turn with them and point at your knees too.",
       "Circle your hips slowly: out to one side, back toward your heels, across to the other side and forward again, rounding and arching your back as you go.",
       "Halfway through, cross your legs the other way and circle in the other direction.",
     ],

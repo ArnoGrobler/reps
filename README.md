@@ -17,7 +17,7 @@ A home workout planner and tracker with an iOS 26 Liquid Glass interface. Plain 
 - **Exercise library.** 159 exercises, each with steps, coaching cues, muscles, and a YouTube demo that plays inside the app. Swipe left on an exercise to stop it being suggested; if upcoming workouts use it, pick a replacement and those workouts are updated.
 - **Profiles.** "Who's training?" on first launch (and optionally every launch). Each person has their own plan, history, settings, photo and hidden exercises. The avatar at top right opens the account sheet and switches profiles.
 - **Sync across devices.** Each profile can sync to a secret GitHub Gist (see below).
-- **Gestures.** Press and slide along the tab bar to move a glass bubble between tabs; drag the workout mini-player up to open the full workout. During a workout, swipe up on the man to come closer and down to step back, or sideways to turn him; the zoom stays as you set it.
+- **Gestures.** Press and slide along the tab bar to move a glass bubble between tabs; drag the workout mini-player up to open the full workout. During a workout, swipe up on the man to come closer and down to step back, or sideways to turn him; the zoom stays as you set it. He shows every stretch, bodyweight, kettlebell and band exercise; the others still show a photo.
 
 ## Design rules (Apple HIG, Liquid Glass)
 
@@ -74,6 +74,8 @@ js/stage.js             What fills the workout screen: the 3D man, or a still fr
 js/figure.js            Loads and draws the 3D man (WebGL 2); files in figure/, made by tools/build-figure.py
 js/rig.js               Poses him: hips, back, hands and feet in, every joint out; smooth motion between frames
 js/moves.js             Muscles, camera, hands and feet of each exercise he can do
+js/moves/*.js           The movements: mobility, strength (bodyweight), kettlebell, bands; kit.js has the building blocks, fit.js the small
+                        corrections that keep him out of himself, the floor and the equipment
 js/motions.js           Real recorded movement for them, made by tools/build-motion.py
 js/wizard.js            Plan setup flow
 js/store.js             Profiles, per-profile state, local storage

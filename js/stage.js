@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 import { EX, EQUIP_ICON, mainEquip } from './data.js';
 import { exercisePhoto } from './photos.js';
 import { loadZoom, saveZoom } from './store.js';
-import { hasFigure, loadModel, createFigure } from './figure.js';
+import { hasFigure, bothSides, loadModel, createFigure } from './figure.js';
 
 let box = null;       // the .ws-stage element while a workout is on screen
 let fig = null;       // the running figure, once its files are in
@@ -62,7 +62,7 @@ function still(exId, instead = false) {
 export function show(exId, { mirror = false } = {}) {
   if (!box) return;
   const canvas = box.querySelector('canvas');
-  box.classList.toggle('mirror', mirror);
+  box.classList.toggle('mirror', mirror && !bothSides(exId));
   if (exId === shown) return;
   shown = exId; lastDraw = '';
   canvas.hidden = !hasFigure(exId);

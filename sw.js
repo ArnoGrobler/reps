@@ -1,10 +1,10 @@
 // Offline support: network first (so updates arrive right away), cache as fallback.
 // GitHub Pages lets browsers reuse files for 10 minutes; every request here asks the
 // server whether the file changed (cheap 304 when it hasn't), so updates are never stuck.
-const CACHE = 'reps-v17';
+const CACHE = 'reps-v18';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/icons.js', './js/photos.js', './js/stage.js', './js/figure.js', './js/rig.js', './js/moves.js', './js/motions.js', './js/ui.js', './js/store.js', './js/dates.js', './js/data.js',
+  './js/app.js', './js/icons.js', './js/photos.js', './js/stage.js', './js/figure.js', './js/rig.js', './js/moves.js', './js/moves/kit.js', './js/moves/mobility.js', './js/moves/strength.js', './js/moves/kettlebell.js', './js/moves/bands.js', './js/moves/fit.js', './js/motions.js', './js/ui.js', './js/store.js', './js/dates.js', './js/data.js',
   './js/generator.js', './js/audio.js', './js/player.js', './js/wizard.js', './js/sync.js', './js/data/exercises.js', './js/data/templates.js',
   './js/views/today.js', './js/views/calendar.js', './js/views/plan.js', './js/views/library.js',
   './js/views/day.js', './js/views/editor.js', './js/views/settings.js', './js/views/profiles.js', './js/views/sync.js', './js/views/proven.js', './js/views/activity.js',

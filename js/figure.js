@@ -1,11 +1,14 @@
 // The 3D man on the workout screen: loads figure/man.bin, poses him with rig.js and draws him
 // with WebGL 2. The files in figure/ are made by tools/build-figure.py.
 
-import { makeRig, flow, recorded, alive, rotate, add, sub, mul, unit, cross } from './rig.js';
+import { makeRig, flow, recorded, settle, alive, rotate, add, sub, mul, dot, unit, cross } from './rig.js';
 import { MOVES, REGIONS } from './moves.js';
 import { MOTIONS } from './motions.js';
+import { EX } from './data.js';
 
 export const hasFigure = (exId) => !!MOVES[exId];
+/** Does he do both sides himself, rep by rep? (Otherwise the picture is mirrored for the right side.) */
+export const bothSides = (exId) => !!MOVES[exId]?.swap;
 
 /* ---------- Model file ---------- */
 
@@ -95,7 +98,7 @@ in vec3 wp, wn; out vec4 o; uniform vec3 near;
 void main() {
   float r = length(wp.xz - near.xz), pool = exp(-r * r * 0.30), sh = lit(wp, vec3(0.0, 1.0, 0.0));
   float under = 1.0 - 0.5 * exp(-r * r * 7.0);
-  vec3 c = vec3(0.105, 0.115, 0.135) * pool * mix(0.30, 1.0, sh) * under; o = vec4(film(c), smoothstep(5.2, 1.2, r));
+  vec3 c = vec3(0.105, 0.115, 0.135) * pool * mix(0.30, 1.0, sh) * under; o = vec4(film(c), smoothstep(2.8, 1.1, r));   // gone before the lens cuts it off
 }`;
 
 const DEPTH_VS = (bones) => `#version 300 es
@@ -152,11 +155,19 @@ function dumbbellHeads() {
   }
   return { P, N, I };
 }
-const SHAPES = {
+function slab() {
+  const P = [], N = [], I = [];
+  for (const axis of [0, 1, 2]) for (const side of [1, -1]) { const n = [0, 0, 0], u = [0, 0, 0], v = [0, 0, 0]; n[axis] = side; u[(axis + 1) % 3] = 0.5; v[(axis + 2) % 3] = 0.5; const o = P.length / 3, c = mul(n, 0.5);
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { P.push(...add(c, add(mul(u, a), mul(v, b)))); N.push(...n); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
+  return { P, N, I };
+}
+export const SHAPES = {
   kettlebell: { build: kettlebell, color: [0.035, 0.038, 0.045], finish: [34, 0.32] },
   heads: { build: dumbbellHeads, color: [0.035, 0.038, 0.045], finish: [26, 0.22] },
   bar: { build: () => tube([[-0.066, 0, 0], [-0.03, 0, 0], [0, 0, 0], [0.03, 0, 0], [0.066, 0, 0]], (t) => 0.0145 + 0.0025 * Math.cos((t * 2 - 1) * Math.PI / 2)), color: [0.32, 0.33, 0.35], finish: [60, 0.6] },
   band: { build: () => tube([[0, 0, 0], [0, 0.5, 0], [0, 1, 0]], 1, 10), color: [0.42, 0.62, 0.05], finish: [20, 0.10] },   // stretched from point to point
+  block: { build: slab, color: [0.10, 0.115, 0.14], finish: [18, 0.05] },   // wall, door post, seat: a box of 1 × 1 × 1 m, stretched to size
+  foam: { build: slab, color: [0.20, 0.24, 0.30], finish: [14, 0.04] },
   grip: { build: () => tube([[0, 0, 0], [0, 0.002, 0], [0, 0.5, 0], [0, 0.998, 0], [0, 1, 0]], (t) => (t < 0.1 || t > 0.9 ? 0.02 : 1), 12), color: [0.03, 0.033, 0.04], finish: [26, 0.2] },
 };
 const both = (f) => [f('L'), f('R')].flat(), middle = (a, b) => mul(add(a, b), 0.5);
@@ -165,30 +176,107 @@ const dumbbell = (m) => [{ shape: 'heads', m }, { shape: 'bar', m }];
 const across = (held, s) => { const { f, n } = held[s]; return cross(f, n); };                       // the line a bar takes through the fist
 const cord = (a, b, r = 0.0065) => { const d = sub(b, a), y = unit(d), x = unit(cross(y, Math.abs(y[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0])), z = cross(x, y); return { shape: 'band', m: new Float32Array([...mul(x, r), 0, ...d, 0, ...mul(z, r), 0, ...a, 1]) }; };
 
-/** The band from foot to hand, pulled tight around the outside of the leg. */
-function bandSide(s, { held, bones }) {
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sg = s === 'L' ? 1 : -1, n = 16, hand = held[s].p, foot = underfoot(s, bones);
-  const limbs = [[bones[`fore${s}`].p, bones[`hand${s}`].p, 0.058, 0.046], [bones[`thigh${s}`].p, bones[`shin${s}`].p, 0.112, 0.074], [bones[`shin${s}`].p, bones[`foot${s}`].p, 0.072, 0.052]];   // from, to, and how thick at each end
-  const P = Array.from({ length: n + 1 }, (_, i) => { const t = i / n, p = add(foot, mul(sub(hand, foot), t)); p[0] += sg * 0.34 * Math.sin(Math.PI * t); return p; });   // start wide, then tighten
+/** His limbs and trunk as rounded sticks: from, to, and how thick at each end. */
+function sticks({ bones }, more = 0) {
+  const at = (k) => bones[k].p, side = (s) => [[at(`arm${s}`), at(`fore${s}`), 0.075, 0.062], [at(`fore${s}`), at(`hand${s}`), 0.058, 0.046], [at(`thigh${s}`), at(`shin${s}`), 0.128, 0.086], [at(`shin${s}`), at(`foot${s}`), 0.072, 0.052]];
+  return { L: side('L'), R: side('R'), trunk: [[at('pelvis'), at('chest'), 0.155 + more, 0.165 + more], [at('chest'), at('neck'), 0.165 + more, 0.075 + more], [at('armL'), at('armR'), 0.07 + more, 0.07 + more]] };
+}
+/** A band from a to b, pulled tight around whatever is in between. bow: which way it starts out, before it tightens. */
+function tight(a, b, around, bow, n = 16, r) {
+  const P = Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return add(add(a, mul(sub(b, a), t)), mul(bow, Math.sin(Math.PI * t))); });
   for (let pass = 0; pass < 140; pass++) for (let i = 1; i < n; i++) {
     let p = mul(add(P[i - 1], P[i + 1]), 0.5);
-    for (const [a, b, r0, r1] of limbs) { const v = sub(b, a), t = Math.min(1, Math.max(0, dot(sub(p, a), v) / dot(v, v))), d = sub(p, add(a, mul(v, t))), l = Math.hypot(...d), r = r0 + (r1 - r0) * t; if (l < r) p = add(p, mul(d, (r - l) / (l || 1))); }
+    for (const [c, e, r0, r1] of around) { const v = sub(e, c), t = Math.min(1, Math.max(0, dot(sub(p, c), v) / dot(v, v))), d = sub(p, add(c, mul(v, t))), l = Math.hypot(...d), w = r0 + (r1 - r0) * t; if (l < w) p = add(p, mul(d, (w - l) / (l || 1))); }
     P[i] = p;
   }
-  return P.slice(1).map((p, i) => cord(P[i], p));
+  return P.slice(1).map((p, i) => cord(P[i], p, r));
 }
-const underfoot = (s, bones) => { const f = bones[`foot${s}`]; return add(f.p, rotate(f.q, [0.045 * (s === 'L' ? 1 : -1), 0.012 - f.p[1], 0.05])); };
+/** The band from foot to hand, around the outside of the leg. */
+const bandSide = (s, solved) => tight(underfoot(s, solved.bones), solved.held[s].p, sticks(solved)[s], [s === 'L' ? 0.34 : -0.34, 0, 0]);
+/** The end of a band in each fist. */
+const ends = ({ held }, r = 0.0145) => both((s) => { const a = mul(across(held, s), 0.056); return [{ ...cord(sub(held[s].p, a), add(held[s].p, a), r), shape: 'grip' }]; });
+/* The outline of his left thigh above the knee: [to his left, ahead] of the bone, measured on the model */
+const THIGH = [[0.051, 0], [0.053, 0.025], [0.044, 0.055], [0.017, 0.074], [-0.019, 0.085], [-0.065, 0.081], [-0.099, 0.047], [-0.109, 0], [-0.102, -0.049], [-0.071, -0.089], [-0.025, -0.108], [0.021, -0.09], [0.043, -0.054], [0.045, -0.022]];
+/** A mini band pulled tight around both thighs, `up` metres above the knees; `room`: how much thicker they are there. */
+function loop({ bones }, up = 0.1, room = 1.16) {
+  const w = unit(add(...['L', 'R'].map((s) => unit(sub(bones[`thigh${s}`].p, bones[`shin${s}`].p))))), u = unit(sub(bones.shinL.p, bones.shinR.p)), v = unit(cross(u, w)), x = cross(w, v);
+  const pts = ['L', 'R'].flatMap((s) => THIGH.map(([a, b]) => { const p = add(bones[`shin${s}`].p, rotate(bones[`thigh${s}`].q, [a * room * (s === 'L' ? 1 : -1), up, b * room])); return { p, a: dot(p, x), b: dot(p, v) }; })).sort((m, n) => m.a - n.a || m.b - n.b);
+  const half = (list) => list.reduce((h, q) => { while (h.length > 1 && (h.at(-1).a - h.at(-2).a) * (q.b - h.at(-2).b) - (h.at(-1).b - h.at(-2).b) * (q.a - h.at(-2).a) <= 0) h.pop(); return [...h, q]; }, []);
+  const ring = [...half(pts).slice(0, -1), ...half([...pts].reverse()).slice(0, -1)].map((q) => q.p);
+  return [-0.018, -0.006, 0.006, 0.018].flatMap((lift) => ring.map((p, i) => cord(add(p, mul(w, lift)), add(ring[(i + 1) % ring.length], mul(w, lift)), 0.008)));
+}
+const underfoot = (s, bones) => { const f = bones[`foot${s}`]; return add(f.p, rotate(f.q, [0.062 * (s === 'L' ? 1 : -1), 0.002 - f.p[1], 0.05])); };
 
-/** What he holds: solved pose → the shapes to draw and where. */
+/** A kettlebell in one fist. The bell hangs on from the fingers at 0°, lies on the back of the forearm at -100° (rack, overhead). */
+const bell = (held, s, deg = 0) => { const { f, n, p } = held[s], a = deg * Math.PI / 180, to = unit(add(mul(f, Math.cos(a)), mul(n, Math.sin(a)))); return { shape: 'kettlebell', m: frame(across(held, s), mul(to, -1))(add(p, mul(f, 0.01))) }; };
+const block = (at, size, shape = 'block') => ({ shape, m: new Float32Array([size[0], 0, 0, 0, 0, size[1], 0, 0, 0, 0, size[2], 0, ...at, 1]) });
+
+/** What he holds: solved pose, the pose as written and the move → the shapes to draw and where. */
 const GEAR = {
+  bellL: ({ held }, pose) => [bell(held, 'L', pose.bellL)],
+  bellR: ({ held }, pose) => [bell(held, 'R', pose.bellR)],
+  bells: ({ held }, pose) => both((s) => [bell(held, s, pose[`bell${s}`])]),
+  two: ({ held }) => { const f = unit(add(held.L.f, held.R.f)); return [{ shape: 'kettlebell', m: frame(sub(held.L.p, held.R.p), mul(f, -1))(middle(held.L.p, held.R.p)) }]; },   // both hands on the handle, the bell on from the fingers
+  horns: ({ held }, pose) => {   // held by both sides of the handle; tip: how far the bell is turned over (0 hangs below the hands, 180 stands on top)
+    const x = unit(sub(held.L.p, held.R.p)), f = unit(add(held.L.f, held.R.f)), g = cross(x, f), a = ((pose.tip || 0) + 63) * Math.PI / 180, up = add(mul(f, Math.cos(a)), mul(g, -Math.sin(a)));
+    return [{ shape: 'kettlebell', m: frame(x, up)(add(middle(held.L.p, held.R.p), mul(up, 0.012))) }];
+  },
+  wall: (_, __, { wall }) => [block(wall.at, wall.size)],
+  seat: (_, __, { seat }) => [block(seat.at, seat.size, 'foam')],     // chair, block, cushion
+  loop: (solved, _, { above, room }) => loop(solved, above, room),
+  stretch: (solved) => [cord(solved.held.L.p, solved.held.R.p, 0.0075), ...ends(solved)],                                            // held between the hands
+  stretchBack: (solved) => [...tight(solved.held.L.p, solved.held.R.p, sticks(solved, 0.03).trunk, rotate(solved.bones.chest.q, [0, 0.02, -0.5]), 22), ...ends(solved)],   // from hand to hand around his back
+  anchor: (solved, _, { anchor }) => [...both((s) => [cord(anchor, solved.held[s].p)]), ...ends(solved)],                              // from a door to both hands
+  anchorTwo: (solved, _, { anchor }) => [cord(anchor, middle(solved.held.L.p, solved.held.R.p), 0.0085), ...ends(solved)],              // both hands on one end
+  bandNeck: (solved) => { const { bones } = solved, up = (s) => add(bones.chest.p, rotate(bones.chest.q, [s === 'L' ? 0.14 : -0.14, 0.14, 0.05])), back = add(bones.chest.p, rotate(bones.chest.q, [0, 0.12, -0.135]));   // under the feet, over the shoulders
+    const front = both((s) => tight(underfoot(s, bones), up(s), [...sticks(solved)[s], ...sticks(solved, 0.035).trunk], rotate(bones.chest.q, [s === 'L' ? 0.05 : -0.05, 0, 0.3])));
+    return [...front, ...tight(up('L'), up('R'), sticks(solved, 0.035).trunk, rotate(bones.chest.q, [0, 0.05, -0.3]), 12), cord(underfoot('L', bones), underfoot('R', bones)), cord(back, back)].slice(0, -1); },
+  bandFoot: (solved) => { const f = underfoot('L', solved.bones), out = f, inn = add(f, [-0.128, 0, 0]), st = sticks(solved);   // under the front foot only
+    return [...tight(out, solved.held.L.p, st.L, [0.3, 0, 0.1]), ...tight(inn, solved.held.R.p, [...st.L, ...st.trunk], [-0.3, 0, 0.1]), cord(out, inn), ...ends(solved)]; },
   goblet: ({ held, bones }) => [{ shape: 'kettlebell', m: place(bones.chest.q, add(middle(held.L.p, held.R.p), rotate(bones.chest.q, [0, 0.012, 0]))) }],   // by the horns
-  hanging: ({ held }) => [{ shape: 'kettlebell', m: frame(sub(held.L.p, held.R.p), [0, 1, 0])(middle(held.L.p, held.R.p)) }],                               // both hands on the handle
-  rack: ({ held }) => { const { f, n, p } = held.L, bell = unit(add(mul(n, -0.86), mul(f, -0.51))); return [{ shape: 'kettlebell', m: frame(across(held, 'L'), mul(bell, -1))(p) }]; },   // on the outside of the left forearm
+  hanging: ({ held }) => [{ shape: 'kettlebell', m: frame(sub(held.L.p, held.R.p), [0, 1, 0])(add(middle(held.L.p, held.R.p), [0, -0.006, 0])) }],                               // both hands on the handle
+  rack: ({ held }) => [bell(held, 'L', -100)],   // on the outside of the left forearm
   upright: ({ held, bones }) => dumbbell(frame(rotate(bones.chest.q, [0, 1, 0]), rotate(bones.chest.q, [0, 0, 1]))(add(middle(held.L.p, held.R.p), rotate(bones.chest.q, [0, -0.052, 0])))),   // one dumbbell on end, hands under the top
   pair: ({ held }) => both((s) => dumbbell(frame(across(held, s), held[s].f)(held[s].p))),
   band: (solved) => [...both((s) => bandSide(s, solved)), cord(underfoot('L', solved.bones), underfoot('R', solved.bones)),
-    ...both((s) => { const a = mul(across(solved.held, s), 0.056); return [{ ...cord(sub(solved.held[s].p, a), add(solved.held[s].p, a), 0.0145), shape: 'grip' }]; })],
+    ...ends(solved)],
 };
+
+/* ---------- Getting a move ready ---------- */
+
+/** Key frames → phase → pose, how far to lower him so he rests on the floor, and the space the movement takes up as the camera sees it. */
+export function prepare(move, model) {
+  if (move.motion) return { poseAt: recorded(MOTIONS[move.motion], move.hold), sink: null, fits: null };
+  const span = move.swap ? 2 : 1, poseAt = flow(move.frames, move.swap, move.fit), sink = move.rest ? settle(poseAt, model.solve, model.sample ||= thin(model), span) : null;
+  const th = move.view.turn * Math.PI / 180, el = (move.view.up || 0) * Math.PI / 180, right = [Math.cos(th), 0, Math.sin(th)], back = [-Math.sin(th) * Math.cos(el), Math.sin(el), Math.cos(th) * Math.cos(el)], up = cross(back, right);
+  const seen = [], see = (p, r) => seen.push([dot(p, right), dot(p, up), dot(p, back), r]);
+  for (let i = 0; i < 24 * span; i++) {
+    const phase = i / 24, pose = poseAt(phase); if (sink) pose.sink = sink(phase);
+    const solved = model.solve(pose), { bones } = solved;
+    see(add(bones.head.p, rotate(bones.head.q, [0, 0.12, 0.02])), 0.13); see(bones.pelvis.p, 0.16); see(bones.chest.p, 0.16);
+    for (const s of ['L', 'R']) { see(bones[`f32${s}`].p, 0.09); see(bones[`fore${s}`].p, 0.06); see(bones[`shin${s}`].p, 0.07); see(bones[`foot${s}`].p, 0.07); see(bones[`toe${s}`].p, 0.08); see(add(bones[`toe${s}`].p, rotate(bones[`toe${s}`].q, [0, -0.01, 0.085])), 0.05); }
+    for (const g of [move.gear || []].flat()) if (/^(bell|two|horns)/.test(g)) for (const { m } of GEAR[g](solved, pose, move)) see([m[12] - m[4] * 0.13, m[13] - m[5] * 0.13, m[14] - m[6] * 0.13], 0.1);
+  }
+  if (move.view.seen) for (const p of move.view.seen) see(p, 0.02);                                          // props worth showing whole
+  const range = (f) => { const v = seen.map(f); return [Math.min(...v.map(([a, r]) => a - r)), Math.max(...v.map(([a, r]) => a + r))]; }, half = ([a, b]) => (a + b) / 2;
+  let [x, y] = [0, 1].map((i) => range((s) => [s[i], s[3]])), cx = half(x), cy = half(y); const depth = half(range((s) => [s[2], 0]));
+  for (let pass = 0; pass < 3; pass++) {   // what is closer to the camera takes up more of the picture (as far back as a phone needs)
+    const far = Math.max((y[1] - y[0]) / 0.42, (x[1] - x[0]) / 0.46) / 0.48, near = (s) => far / (far - s[2] + depth);
+    x = range((s) => [cx + (s[0] - cx) * near(s), s[3] * near(s)]); y = range((s) => [cy + (s[1] - cy) * near(s), s[3] * near(s)]); cx = half(x); cy = half(y);
+  }
+  const mid = add(add(mul(right, cx), mul(up, cy)), mul(back, depth)), tall = Math.max(y[1] - y[0] + 0.05, move.view.tall || 0), wide = Math.max(x[1] - x[0] + 0.09, move.view.wide || 0);
+  return { poseAt, sink, fits: { tall, wide, middle: mid } };
+}
+
+/** What he holds or uses in this pose: [{ shape, m: where }]. */
+export const gearOf = (move, solved, pose) => (move.gear ? [move.gear].flat().flatMap((g) => GEAR[g](solved, pose, move)) : []);
+
+/** Every 11th corner of his skin, in metres: enough to tell where he touches the floor. */
+function thin({ a, vertices, bones, joints, lo, hi }) {
+  const n = Math.floor(vertices / 11), position = new Float32Array(n * 3), bone = new Uint8Array(n * 4), weight = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { const v = i * 11; for (let c = 0; c < 3; c++) position[i * 3 + c] = lo[c] + a.position[v * 3 + c] / 65535 * (hi[c] - lo[c]); for (let k = 0; k < 4; k++) { bone[i * 4 + k] = a.bone[v * 4 + k]; weight[i * 4 + k] = a.weight[v * 4 + k] / 255; } }
+  return { position, bone, weight, bones, joints };
+}
 
 /* ---------- Renderer ---------- */
 
@@ -232,7 +320,7 @@ export async function createFigure(canvas) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-  let move = null, moveId = '', poseAt = null;
+  let move = null, moveId = '', poseAt = null, sink = null, fits = null;
   const boneData = new Float32Array(BONES.length * 12);
   const span = sub(model.hi, model.lo);
 
@@ -249,8 +337,19 @@ export async function createFigure(canvas) {
   function setMove(exId) {
     if (exId === moveId) return;
     moveId = exId; move = MOVES[exId] || null;
-    if (move) { paintMuscles(move.red, move.yellow); poseAt = move.motion ? recorded(MOTIONS[move.motion], move.hold) : flow(move.frames); }
+    if (!move) return;
+    const list = EX[exId]?.muscles || [], first = list.length > 2 ? 2 : 1;                 // main muscles first in the library
+    paintMuscles(move.red || list.slice(0, first), move.yellow || list.slice(first));
+    ({ poseAt, sink, fits } = prepare(move, model));
   }
+
+  /** His pose `phase` reps in. */
+  const poseNow = (phase, sec) => {
+    if (move.motion) return poseAt(phase);
+    const p = phase * (move.pace || 1), pose = alive(poseAt(p), p, sec / (move.pace || 1), move.calm, !!move.rest || !!move.down);
+    if (sink) pose.sink = sink(p);
+    return pose;
+  };
 
   /** Draw him `phase` reps in (2.5 = halfway through the third); view.sec: seconds per rep. view adds to the move's own camera: { turn, up, far, glow },
    *  or fit: { top, bottom, left, right } stands him inside that part of the canvas (0–1). */
@@ -259,21 +358,21 @@ export async function createFigure(canvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
     if (!W || !H) return;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-    const pose = move.motion ? poseAt(phase) : alive(poseAt(phase), phase, view.sec, move.calm), solved = model.solve(pose);
+    const pose = poseNow(phase, view.sec || 3), solved = model.solve(pose);
     BONES.forEach((b, i) => {
       const { q, p } = solved.bones[b], x = rotate(q, [1, 0, 0]), y = rotate(q, [0, 1, 0]), z = rotate(q, [0, 0, 1]), t = sub(p, rotate(q, J[b]));
       for (let r = 0; r < 3; r++) boneData.set([x[r], y[r], z[r], t[r]], i * 12 + r * 4);
     });
-    const gearNow = move.gear ? GEAR[move.gear](solved).map(({ shape, m }) => ({ ...SHAPES[shape], M: m, mesh: gearMesh[shape] ||= mesh(SHAPES[shape].build()) })) : [];
+    const gearNow = gearOf(move, solved, pose).map(({ shape, m }) => ({ ...SHAPES[shape], M: m, mesh: gearMesh[shape] ||= mesh(SHAPES[shape].build()) }));
 
     const c = { ...move.view, ...view };
     if (view.fit) {   // far enough back that he fits, with his middle on the middle of that space
-      const { tall = 1.9, wide = 1.15 } = move.view, lensH = 2 * Math.tan((c.fov || 27) * Math.PI / 360), room = view.fit.bottom - view.fit.top;
-      c.far = Math.max(tall / (room * lensH), wide / (W / H * (view.fit.right - view.fit.left) * lensH)); c.aim = tall / 2 - 0.02;
+      const { tall = 1.9, wide = 1.15 } = fits || move.view, lensH = 2 * Math.tan((c.fov || 27) * Math.PI / 360), room = view.fit.bottom - view.fit.top;
+      c.far = Math.max(tall / (room * lensH), wide / (W / H * (view.fit.right - view.fit.left) * lensH)); c.aim = tall / 2 - 0.02; if (fits) c.spot = fits.middle;
       c.shiftX = 1 - view.fit.left - view.fit.right; c.shiftY = view.fit.top + view.fit.bottom - 1;
     }
     const th = (move.view.turn + (view.turn || 0)) * Math.PI / 180, el = (c.up || 0) * Math.PI / 180, far = c.far;
-    const aim = [0, c.aim, c.z || 0], eye = add(aim, [-Math.sin(th) * Math.cos(el) * far, Math.sin(el) * far, Math.cos(th) * Math.cos(el) * far]);
+    const aim = c.spot || [0, c.aim, c.z || 0], eye = add(aim, [-Math.sin(th) * Math.cos(el) * far, Math.sin(el) * far, Math.cos(th) * Math.cos(el) * far]);
     const P = lens(c.fov || 27, W / H, Math.max(0.3, far - 3), far + 9); P[8] = c.shiftX || 0; P[9] = c.shiftY || 0;
     if (view.fit && view.zoom) {   // closer in or further out from the middle of his space, then moved by `pan` (both in screen halves)
       const k = view.zoom, mid = [view.fit.left + view.fit.right - 1, 1 - view.fit.top - view.fit.bottom];
@@ -299,5 +398,5 @@ export async function createFigure(canvas) {
     for (const { M, color, finish, mesh: { v, n } } of gearNow) { gl.uniformMatrix4fv(gear.u.M, false, M); gl.uniform3fv(gear.u.color, color); gl.uniform2fv(gear.u.finish, finish); gl.bindVertexArray(v); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0); }
   }
 
-  return { setMove, paintMuscles, draw, destroy: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
+  return { setMove, paintMuscles, draw, solved: (phase, sec = 3) => { const pose = poseNow(phase, sec); return { pose, ...model.solve(pose) }; }, fit: () => fits, destroy: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
 }
