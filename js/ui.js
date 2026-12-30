@@ -55,6 +55,8 @@ export function openSheet(view, { detent = 'medium', onClose } = {}) {
   document.documentElement.style.overflow = 'hidden';
 }
 
+export const sheetOpen = () => !!sheet;
+
 export function pushSheet(view) {
   if (!sheet) return openSheet(view, { detent: 'large' });
   sheet.scrolls.push(sheet.el.querySelector('.sheet-body').scrollTop);   // where to return to on Back

@@ -5,13 +5,14 @@
 // The session survives minimising (bottom accessory) and page reloads (resumes paused).
 
 import { icon } from './icons.js';
-import { esc, alertDialog, openSheet, closeSheet, toast } from './ui.js';
+import { esc, alertDialog, openSheet, closeSheet, toast, sheetOpen } from './ui.js';
 import { EX, EQUIP_ICON, mainEquip, perSideAmount } from './data.js';
 import { fmtDuration, fmtMinutes, relativeLabel, todayKey } from './dates.js';
 import { getState, update, getDay, loadSession, saveSession } from './store.js';
 import { flatten, countExercises, estimateSeconds } from './generator.js';
 import { exerciseView } from './views/library.js';
 import * as cue from './audio.js';
+import * as stage from './stage.js';
 
 let S = null;        // active session
 let el = null;       // cover element while visible
@@ -121,6 +122,7 @@ export function suspendForSwitch() {
     el = null;
     document.documentElement.style.overflow = '';
     document.body.classList.remove('cover-open');
+    stage.unmount();
   }
   S = null;
   renderAccessory();
@@ -330,7 +332,7 @@ function currentRep(st, t = now()) {
 
 function startLoop() {
   stopLoop();
-  const frame = () => { tick(); loopId = requestAnimationFrame(frame); };
+  const frame = () => { tick(); drawStage(); loopId = requestAnimationFrame(frame); };
   loopId = requestAnimationFrame(frame);
   intervalId = setInterval(tick, 250);
 }
@@ -470,16 +472,19 @@ function show() {
     document.getElementById('overlays').appendChild(el);
     document.documentElement.style.overflow = 'hidden';
     document.body.classList.add('cover-open');
+    bindStage(el);
+    stage.preload((getDay(S.key)?.blocks || []).flatMap((b) => b.items.map((it) => it.exId)));
   }
   render();
   renderAccessory();
-  if (S && S.phase !== 'select' && S.phase !== 'done' && !loopId && !S.paused) startLoop();
+  if (hasActiveSession() && !loopId) startLoop();
 }
 
 function hide(clear = false) {
   if (!el) return;
   const node = el;
   el = null;
+  setTimeout(() => { if (!el) stage.unmount(); }, 360);
   node.classList.add('out');
   document.documentElement.style.overflow = '';
   document.body.classList.remove('cover-open');
@@ -488,22 +493,24 @@ function hide(clear = false) {
   renderAccessory();
 }
 
-function progress() {
-  if (!S.steps.length) return 0;
-  if (S.phase === 'ready') return 0;
-  const workIdx = S.steps.slice(0, S.i + 1).filter((x) => x.kind === 'work').length - (S.steps[S.i]?.kind === 'work' ? 1 : 0);
-  const total = S.steps.filter((x) => x.kind === 'work').length;
-  return workIdx / total;
-}
-
 function render() {
   if (!el || !S) return;
   const phaseClass = S.phase === 'select' ? 'select' : S.phase === 'done' ? 'done' : S.phase === 'ready' ? 'ready' : S.steps[S.i]?.kind === 'rest' ? 'rest' : 'work';
+  const running = phaseClass !== 'select' && phaseClass !== 'done';
   el.dataset.phase = phaseClass;
   el.classList.toggle('is-paused', !!S.paused);
-  if (S.phase === 'select') el.innerHTML = selectView();
-  else if (S.phase === 'done') el.innerHTML = doneView();
-  else el.innerHTML = runView(phaseClass);
+  el.classList.toggle('running', running);
+  if (!running) {
+    stage.unmount();
+    el.innerHTML = phaseClass === 'select' ? selectView() : doneView();
+    return;
+  }
+  // The stage stays in place from step to step; only what lies over it is redrawn
+  if (!el.querySelector('.ws')) {
+    el.innerHTML = '<div class="ws"><div class="ws-stage"></div><div class="ws-ui"></div></div>';
+    stage.mount(el.querySelector('.ws-stage'));
+  }
+  el.querySelector('.ws-ui').innerHTML = runView();
   if (S.glow) { sideGlow(S.glow); S.glow = null; }
   fit();
   live();
@@ -524,68 +531,120 @@ function sideGlow(side) {
   g.className = `pl-glow ${side}`;
   g.setAttribute('aria-hidden', 'true');
   g.addEventListener('animationend', () => g.remove());
-  el.appendChild(g);
+  (el.querySelector('.ws-stage') || el).after(g);
 }
 
-/**
- * Lay out the workout screen so nothing moves between steps. The set rail and the ring (or the
- * own-pace number) share one fixed band: from a point under the header that clears a two-line
- * exercise name down to the Up Next card. The ring is a fixed size and centred in that band,
- * whatever sits above it, and the rail fills the band on the left edge.
- */
+/** Fit the title on its line and tell the stage how much room is left for him. */
 function fit() {
-  const main = el?.querySelector('.pl-main');
-  const stage = main?.querySelector('.pl-stage');
-  const flex = stage?.querySelector('.pl-ring-wrap, .pl-target');
-  const head = el?.querySelector('.pl-top');
-  const nextCard = main?.querySelector('.pl-next');
-  if (!main || !flex || !head || !nextCard) return;
-  stage.style.marginTop = '0px';
-  const run = main.parentElement.getBoundingClientRect();
-  const headBottom = head.getBoundingClientRect().bottom - run.top;
-  const bandTop = headBottom + RAIL_TOP;
-  // Where the Up Next card sits at the bottom of the screen (measured from the bottom, so a tall step can't push it)
-  const cardTop = main.getBoundingClientRect().bottom - run.top - parseFloat(getComputedStyle(main).paddingBottom) - nextCard.offsetHeight;
-  const bandBottom = cardTop - 14;
-  const center = (bandTop + bandBottom) / 2;
-  const width = main.clientWidth - 40;
-  const roomForRail = main.clientWidth - 2 * (RAIL_WIDTH + 12);   // kept on every step so the size never changes
-  const below = cardTop - center - ACTIONS_ROW;                    // the How to / +15 s row sits under the ring
-  const above = center - (headBottom + HEAD_ROOM);                // phase label, two-line name, subtitle, effort
-  const size = Math.floor(Math.max(120, Math.min(width * 0.8, roomForRail, 320, below * 2, above * 2)));
-  main.style.setProperty('--ring', `${size}px`);
-  if (!flex.classList.contains('pl-ring-wrap')) {
-    stage.style.minHeight = `${size}px`;
-    main.style.setProperty('--target-font', `${Math.floor(Math.max(56, Math.min(size * 0.6, width * 0.36, 150)))}px`);
-  }
-  // Push the stage down so its middle sits on the band's middle
-  const st = stage.getBoundingClientRect();
-  stage.style.marginTop = `${Math.max(0, Math.round(center - st.height / 2 - (st.top - run.top)))}px`;
-  const rail = el.querySelector('.pl-rail');
-  if (rail) {
-    rail.style.top = `${Math.round(bandTop)}px`;
-    rail.style.height = `${Math.round(Math.max(170, bandBottom - bandTop))}px`;
-    // Keep the current pill in view
-    const list = rail.querySelector('.rl-list');
-    const cur = list?.querySelector('.cur, .next');
-    if (list && cur) list.scrollTop = Math.max(0, cur.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2);
-  }
+  const ui = el?.querySelector('.ws-ui'), room = ui?.querySelector('.ws-room'), name = ui?.querySelector('.ws-name');
+  if (!room) return;
+  name.classList.remove('two');
+  let size = 40; name.style.fontSize = `${size}px`;
+  while (size > 27 && name.scrollWidth > name.clientWidth) name.style.fontSize = `${--size}px`;
+  if (name.scrollWidth > name.clientWidth) { name.classList.add('two'); name.style.fontSize = ''; }
+  const all = ui.getBoundingClientRect(), r = room.getBoundingClientRect();
+  stage.place({ top: (r.top - all.top + 6) / all.height, bottom: (r.bottom - all.top - 10) / all.height, left: (r.left - all.left) / all.width, right: (r.right - all.left) / all.width });
+  const list = ui.querySelector('.tk-list'), cur = list?.querySelector('.cur, .next');
+  if (cur) list.scrollLeft = cur.offsetLeft - list.clientWidth / 2 + cur.offsetWidth / 2;
 }
 
-window.addEventListener('resize', () => { if (el && S && S.phase !== 'select' && S.phase !== 'done') fit(); });
+window.addEventListener('resize', () => { if (el && hasActiveSession()) fit(); });
+
+/* ---------- The man on the stage ---------- */
+
+let beat = 0, beatAt = 0, beatStep = '';   // his own clock where nothing counts the reps: rests, holds, own pace
+
+/** The set on screen: the one you do, or in a rest (and before the start) the one that comes next. */
+function onStage() {
+  if (S.phase === 'ready') return S.steps[0];
+  const st = S.steps[S.i];
+  return st.kind === 'rest' ? S.steps[st.next] || null : st;
+}
+
+function drawStage() {
+  if (!el || !hasActiveSession()) return;
+  const st = onStage(), t = now();
+  if (!st) return;
+  const step = `${S.phase}:${S.i}`;
+  if (step !== beatStep) { beatStep = step; beat = 0; beatAt = t; }
+  const perRep = (EX[st.exId]?.tempo || 3) * 1000;
+  if (!S.paused) beat += Math.min(100, t - beatAt) / perRep;
+  beatAt = t;
+  const counting = S.mode === 'timed' && S.phase === 'run' && S.steps[S.i] === st && st.mode === 'reps';
+  stage.show(st.exId, { mirror: onRightSide(st, t) });
+  stage.draw(counting ? repsIn(st, t) : beat, perRep / 1000);
+}
+
+/** Is the set on screen in its second half, the right side? */
+function onRightSide(st, t = now()) {
+  if (!st.perSide || S.phase !== 'run' || S.steps[S.i] !== st) return false;
+  if (st.alternating) return st.mode === 'reps' && S.mode === 'timed' ? Math.floor(repsIn(st, t)) % 2 === 1 : Math.floor(beat) % 2 === 1;
+  if (S.mode === 'timed') return repsIn(st, t) * 2 >= (st.mode === 'reps' ? st.reps * 2 : 1);
+  if (S.pacedEndsAt || S.pacedRemaining != null) return (S.pacedEndsAt ? S.pacedEndsAt - t : S.pacedRemaining) <= S.pacedTotal / 2;
+  return false;
+}
+
+/** Timed sets: reps done so far, with fractions (for holds, the share of the time that has passed). */
+function repsIn(st, t = now()) {
+  const total = st.mode === 'reps' ? Math.max(1, st.reps * (st.perSide ? 2 : 1)) : 1;
+  const passed = S.paused ? st.workSec * 1000 - S.remainingMs : t - S.phaseStart;
+  return Math.min(total - 0.0001, Math.max(0, passed / (st.workSec * 1000) * total));
+}
+
+/** Drag sideways to turn him, swipe up for the instructions. */
+function bindStage(root) {
+  let from = null;
+  root.addEventListener('pointerdown', (e) => {
+    const strip = e.target.closest('.ws-next');
+    if (!root.classList.contains('running') || (!strip && e.target.closest('button, .tk'))) return;
+    from = { id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientX, way: '', strip: root.querySelector('.ws-next') };
+  });
+  root.addEventListener('pointermove', (e) => {
+    if (!from || e.pointerId !== from.id) return;
+    const dx = e.clientX - from.x, dy = e.clientY - from.y;
+    if (!from.way && Math.hypot(dx, dy) > 8) { from.way = Math.abs(dx) > Math.abs(dy) ? 'turn' : 'lift'; root.setPointerCapture?.(e.pointerId); }
+    if (from.way === 'turn') { stage.rotate((e.clientX - from.last) * -0.55); from.last = e.clientX; }
+    if (from.way === 'lift' && from.strip) { from.strip.style.transition = 'none'; from.strip.style.transform = `translateY(${Math.max(-70, Math.min(0, dy))}px)`; }
+  });
+  const end = (e) => {
+    if (!from || e.pointerId !== from.id) return;
+    const { way, strip, y } = from; from = null;
+    if (strip) { strip.style.transition = ''; strip.style.transform = ''; }
+    if (way) root.dataset.dragged = '1';
+    setTimeout(() => { delete root.dataset.dragged; }, 0);
+    if (way === 'lift' && y - e.clientY > 40 && e.type === 'pointerup') openHowTo();
+  };
+  root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
+}
+
+/** Instructions for the exercise on screen, then the rest of the workout. */
+function openHowTo(exId = onStage()?.exId) {
+  if (!exId || sheetOpen()) return;
+  // Pause only if something is counting down; an untimed own-pace set keeps the workout clock running
+  if (!S.paused && countdownRunning()) togglePause();
+  const view = exerciseView(exId);
+  openSheet({ ...view, render: () => view.render() + stillToCome() }, { detent: 'large' });
+}
+
+function stillToCome() {
+  if (!hasActiveSession()) return '';
+  const rows = [], seen = new Set([onStage()?.exId]);
+  for (const st of S.steps.slice(S.i)) {
+    if (st.kind !== 'work' || seen.has(st.exId)) continue;
+    seen.add(st.exId);
+    rows.push(`<li class="row"><span class="grow truncate">${esc(st.name)}</span><span class="sec num">${st.sets > 1 ? `${st.sets} × ` : ''}${esc(amountShort(st))}</span></li>`);
+  }
+  return rows.length ? `<section class="section"><div class="section-head"><div class="section-title">Still to Come</div></div><ul class="list steps">${rows.join('')}</ul></section>` : '';
+}
 
 function topBar() {
-  const work = S.steps.filter((x) => x.kind === 'work');
   const cur = S.steps[S.i];
-  const exNo = S.phase === 'ready' ? 0 : (cur?.kind === 'work' ? cur : S.steps[cur?.next] || cur)?.exerciseNo || 0;
-  const exTotal = work[0]?.exerciseTotal || 0;
-  return `<header class="pl-top">
+  const exNo = (S.phase === 'ready' ? S.steps[0] : cur?.kind === 'work' ? cur : S.steps[cur?.next] || cur)?.exerciseNo || 0;
+  const total = S.steps.find((x) => x.kind === 'work')?.exerciseTotal || 0;
+  return `<header class="ws-top">
     <button class="icon-btn glass glass-interactive" data-action="pl-min" aria-label="Minimise workout">${icon('chevron-down')}</button>
-    <div class="pl-head-mid">
-      <div class="pl-bar"><i data-pl-progress style="width:${Math.round(progress() * 100)}%"></i></div>
-      <div class="pl-head-label"><span>${exNo ? `Exercise ${exNo} of ${exTotal}` : esc(S.title)}</span><span class="pl-clock" aria-label="Workout time">${icon('timer', 'xs')}<span class="num" data-pl-elapsed>${fmtDuration(elapsedMs() / 1000)}</span></span></div>
-    </div>
-    <div class="pl-top-actions">${muteButton()}<button class="toolbar-pill glass glass-interactive" data-action="pl-end">End</button></div>
+    <div class="ws-clock"><b class="fig num" data-pl-elapsed aria-label="Workout time">${fmtDuration(elapsedMs() / 1000)}</b><span>${exNo ? `Exercise ${exNo} of ${total}` : esc(S.title)}</span></div>
+    <div class="ws-top-end">${muteButton()}<button class="toolbar-pill glass glass-interactive" data-action="pl-end">End</button></div>
   </header>`;
 }
 
@@ -623,64 +682,56 @@ function selectView() {
   </div>`;
 }
 
-function runView(phase) {
+const setName = (st) => (st.sets > 1 ? `${st.circuit ? 'Round' : 'Set'} ${st.set}` : st.name);
+const stepName = (st) => (st.kind === 'rest' ? `${st.active ? st.label : 'Rest'} ${restText(st.sec)}` : setName(st));
+
+function runView() {
   const st = S.steps[S.i];
-  const timed = S.mode === 'timed';
-  if (!timed && st.kind === 'work') return pacedView(st);
-  const isReady = S.phase === 'ready';
-  const work = isReady ? S.steps[0] : st.kind === 'work' ? st : S.steps[st.next];
-  const label = isReady ? 'Get Ready' : st.kind === 'rest' ? (st.label || 'Rest') : st.ramp ? 'Ramp-Up' : 'Work';
-  const name = isReady ? 'Get Ready' : st.kind === 'rest' ? (st.active ? st.label : st.label === 'Transition' && work ? work.name : 'Rest') : st.name;
-  const sub = isReady ? 'Your workout starts in'
-    : st.kind === 'rest' ? (work ? `Next: ${work.name}` : 'Last one done')
+  const ready = S.phase === 'ready', rest = !ready && st.kind === 'rest', work = !ready && !rest;
+  const show = onStage();
+  const name = ready ? 'Get Ready' : rest ? (st.active ? st.label : 'Rest') : st.name;
+  const sub = ready || rest ? (show ? `Next: ${show.name}` : 'Last one done')
     : st.ramp ? 'Light ramp-up set: about half effort'
-    : st.sets > 1 ? `${setLabel(st)} · ${st.block}` : st.block;
-  const nextUp = upNext();
-  const size = 280;
-  const r = (size - 18) / 2;
-  const c = 2 * Math.PI * r;
-  return `<div class="pl-run">
-    ${topBar()}
-    ${railHtml()}
-    <main class="pl-main">
-      <div class="pl-phase"><span>${esc(label)}</span>${S.paused ? '<span class="pl-paused">Paused</span>' : ''}</div>
-      <h1 class="pl-name balance">${esc(name)}</h1>
-      <div class="pl-sub">${esc(sub)}</div>
-      ${effortLine(st, isReady)}
-      <div class="pl-stage">
-      <div class="pl-ring-wrap">
-        <svg class="pl-ring" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-          <circle cx="${size / 2}" cy="${size / 2}" r="${r}" class="pl-ring-track"/>
-          <circle cx="${size / 2}" cy="${size / 2}" r="${r}" class="pl-ring-val" data-pl-ring data-c="${c.toFixed(2)}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="0"/>
-        </svg>
-        <div class="pl-ring-center">
-          <div class="pl-big fig num" data-pl-big>0</div>
-          <div class="pl-small" data-pl-small></div>
-          <div class="pl-side" data-pl-side></div>
-        </div>
-      </div>
-      </div>
-      ${!isReady && st.kind === 'work' ? `<button class="toolbar-pill glass glass-interactive pl-howto" data-action="pl-howto" data-ex="${st.exId}">${icon('circle-play', 'sm')} How to</button>`
-        : st?.kind === 'rest' ? `<div class="pl-rest-actions"><button class="toolbar-pill glass glass-interactive" data-action="pl-add" data-sec="15">+15 s</button>${work ? `<button class="toolbar-pill glass glass-interactive" data-action="pl-howto" data-ex="${work.exId}">${icon('circle-play', 'sm')} Preview</button>` : ''}</div>` : '<div style="height:44px"></div>'}
-      ${nextUp}
-    </main>
-    ${timed ? `<footer class="pl-controls">
-      <button class="pl-btn glass glass-interactive" data-action="pl-prev" aria-label="Previous">${icon('skip-back')}</button>
-      <button class="pl-btn big glass glass-prominent glass-interactive" data-action="pl-pause" aria-label="${S.paused ? 'Resume' : 'Pause'}">${icon(S.paused ? 'play' : 'pause', 'lg')}</button>
-      <button class="pl-btn glass glass-interactive" data-action="pl-next" aria-label="Skip to next">${icon('skip-forward')}</button>
-    </footer>` : pacedControls(st)}
-  </div>`;
+    : [st.block, S.effortShort && (st.blockKind === 'main' || st.blockKind === 'finisher') ? S.effortShort : ''].filter(Boolean).join(' · ');
+  const hint = work && S.mode !== 'timed' && st.atTop && st.set === st.sets ? 'Top of your rep range. Next time, go heavier or pick a harder variation.' : '';
+  return `${topBar()}
+    <div class="ws-head">
+      <h1 class="ws-name">${esc(name)}</h1>
+      <div class="ws-sub">${esc(sub)}</div>
+      ${trackHtml()}
+      ${hint ? `<div class="ws-hint">${esc(hint)}</div>` : ''}
+    </div>
+    <div class="ws-room"></div>
+    <div class="ws-count">
+      ${rest ? '<button class="ws-add glass glass-interactive" data-action="pl-add" data-sec="15">+15 s</button>' : ''}
+      <div class="ws-num fig num" data-pl-big></div>
+      <div class="ws-unit" data-pl-small></div>
+    </div>
+    ${controls(st, { ready, rest, work })}
+    ${upNext()}`;
 }
 
-/** Own pace: back · Done / Skip Rest / Finish · pause. */
-function pacedControls(st) {
-  const rest = st.kind === 'rest';
-  const last = !rest && !workLeftAfter(S.i);
-  const [label, ic] = rest ? ['Skip Rest', 'skip-forward'] : last ? ['Finish', 'flag'] : ['Done', 'check'];
-  return `<footer class="pl-controls paced">
-    <button class="pl-btn glass glass-interactive" data-action="pl-prev" aria-label="Previous set" ${S.i === 0 ? 'disabled' : ''}>${icon('skip-back')}</button>
-    <button class="pl-next-btn glass glass-prominent glass-interactive" data-action="pl-next">${label} ${icon(ic, 'sm')}</button>
-    <button class="pl-btn glass glass-interactive" data-action="pl-pause" aria-label="${S.paused ? 'Resume' : 'Pause'}">${icon(S.paused ? 'play' : 'pause')}</button>
+/** Two pills around a lime button: where back and skip take you, and pause (or Done at your own pace). */
+function controls(st, { ready, rest, work }) {
+  const paced = S.mode !== 'timed' && work;
+  const timing = !!(S.pacedEndsAt || S.pacedRemaining != null);
+  const pill = (action, small, big, off = false, more = '') => `<button class="ws-pill" data-action="${action}" ${off ? 'disabled' : ''} ${more}><small>${esc(small)}</small><b class="truncate">${esc(big)}</b></button>`;
+  // Back goes to the previous set (from a rest, the set just finished)
+  let j = S.i - 1; while (j > 0 && S.steps[j].kind !== 'work') j--;
+  const backTo = j >= 0 && !ready ? S.steps[j] : null;
+  const after = ready ? S.steps[0] : workLeftAfter(S.i) ? S.steps[S.i + 1] : null;
+  const skip = pill('pl-next', 'Skip to', after ? stepName(after) : 'Finish');
+  const pauseBtn = ['pl-pause', S.paused ? 'play' : 'pause', S.paused ? 'Resume' : 'Pause'];
+  const main = paced && !timing ? (st.mode === 'time' ? ['pl-timer', 'timer', 'Start the timer'] : ['pl-next', workLeftAfter(S.i) ? 'check' : 'flag', workLeftAfter(S.i) ? 'Done' : 'Finish']) : pauseBtn;
+  const right = !paced ? skip : st.mode === 'time' ? pill('pl-next', 'Mark as', 'Done') : pill('pl-pause', 'Workout', S.paused ? 'Resume' : 'Pause');
+  const c = 2 * Math.PI * 47;
+  return `<footer class="ws-controls">
+    ${pill('pl-prev', 'Back to', backTo ? setName(backTo) : 'Start', !backTo && !(S.mode === 'timed' && work), 'data-pl-back')}
+    <button class="ws-main" data-action="${main[0]}" aria-label="${main[2]}">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle cx="50" cy="50" r="47" class="val" data-pl-ring data-c="${c.toFixed(2)}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${paced && !timing ? c.toFixed(2) : 0}"/></svg>
+      <span>${icon(main[1], 'lg')}</span>
+    </button>
+    ${right}
   </footer>`;
 }
 
@@ -699,23 +750,18 @@ function upNext() {
     const exId = S.steps[shown]?.exId;
     for (let j = (shown ?? S.i) + 1; j < S.steps.length; j++) if (S.steps[j].kind === 'work' && S.steps[j].exId !== exId) { target = S.steps[j]; break; }
   }
-  if (!target) return `<div class="pl-next"><div class="eyebrow">${label}</div><div class="pl-next-row"><span class="pl-next-icon done">${icon('flag')}</span><div class="grow"><div class="t-headline">Finish</div><div class="t-foot sec">Last exercise of the workout</div></div></div></div>`;
-  const ex = EX[target.exId];
+  const row = (ic, name, sub) => `<button class="ws-next" data-action="pl-howto" data-ex="${onStage()?.exId || ''}" aria-label="How to do this exercise. ${label}: ${esc(name)}">
+    <span class="ws-grab"></span><span class="ws-swipe">Swipe up for instructions</span>
+    <span class="ws-next-row"><span class="ws-next-icon">${icon(ic)}</span><span class="grow"><small>${label}</small><b class="truncate">${esc(name)}</b></span><span class="ws-next-sub">${sub}</span></span>
+  </button>`;
+  if (!target) return row('flag', 'Finish', 'Last exercise');
   // Which set (or round) it is when the move has several: "Set 1 of 3", "Round 2 of 3"
-  const when = target.sets > 1 ? setLabel(target) : target.block;
-  return `<div class="pl-next"><div class="eyebrow">${label}</div>
-    <div class="pl-next-row"><span class="pl-next-icon">${icon(EQUIP_ICON[mainEquip(ex)] || 'dumbbell')}</span>
-      <div class="grow" style="min-width:0"><div class="t-headline truncate">${esc(target.name)}</div>
-      <div class="t-foot sec">${esc(when)} · ${esc(amountShort(target))}</div></div></div></div>`;
+  return row(EQUIP_ICON[mainEquip(EX[target.exId])] || 'dumbbell', target.name, `${esc(target.sets > 1 ? setLabel(target) : target.block)}<br>${esc(amountShort(target))}`);
 }
 
-/* ---------- Set rail ---------- */
+/* ---------- Set track ---------- */
 
 const restText = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`);
-const RAIL_WIDTH = 62;   // matches .pl-rail in app.css
-const RAIL_TOP = 176;    // below the header: phase label, two-line name and subtitle fit above the rail
-const HEAD_ROOM = 200;   // the same, plus the effort line, must fit above the ring
-const ACTIONS_ROW = 70;  // under the ring before the Up Next card: gap, How to / +15 s row, gap, ring margin
 
 /** done / cur (on screen) / next (the set coming after a rest, or the first one) / todo */
 function railState(i) {
@@ -726,72 +772,58 @@ function railState(i) {
 }
 
 /**
- * A glass rail on the left edge, only when there is something to count: an exercise with 2 or
- * more sets, or a circuit or pair with 2 or more rounds. Rounds of several moves show the current
- * round open (its moves A, B, C…) and finished rounds folded into a tick. The short line between
- * pills is the rest between sets or rounds: it lights up while you rest and turns green after.
- * Single moves (a warm-up or cool-down flow, a one-set exercise) get no rail.
+ * Under the title, only when there is something to count: the sets of this exercise, or the rounds
+ * of a circuit or pair. The set you are on fills up as it goes; a finished one gets a tick. The
+ * line between two is the rest, with its time. Rounds of several moves show the current round open
+ * (its moves A, B, C…) and the others folded into one pill each.
  * − and + remove or add a set (or round) for this workout.
  */
-function railHtml() {
+function trackHtml() {
+  const none = '<div class="tk"></div>';   // keeps its space, so nothing under it moves
   const ready = S.phase === 'ready';
   const anchor = ready ? S.steps[0] : S.steps[S.i];
-  if (!anchor?.g) return '';   // sessions saved before the rail have no groups
+  if (!anchor?.g) return none;
   const group = [];
   S.steps.forEach((st, i) => { if (st.g === anchor.g) group.push({ st, i }); });
   const work = group.filter((x) => x.st.kind === 'work');
   const first = work[0]?.st;
-  if (!first) return '';
-  const circuit = first.round != null;
-  if (first.sets < 2) return '';   // one set, or a one-round flow of different moves: nothing to count
-  const rounds = circuit && first.items > 1;
+  if (!first || first.sets < 2) return none;
+  const circuit = first.round != null, rounds = circuit && first.items > 1;
   const word = first.circuit ? 'Round' : 'Set';
   const pill = (x, text, aria) => {
     const s = railState(x.i);
-    return `<div class="rl-pill ${s}" role="listitem" aria-label="${esc(aria)}${s === 'done' ? ', done' : s === 'cur' ? ', now' : ''}">${s === 'done' ? icon('check') : esc(text)}</div>`;
+    return `<span class="tk-pill ${s}" role="listitem" aria-label="${esc(aria)}${s === 'done' ? ', done' : s === 'cur' ? ', now' : ''}">${s === 'cur' ? '<i data-pl-fill></i>' : ''}${s === 'done' ? icon('check') : `<b>${esc(text)}</b>`}</span>`;
   };
-  // The rest between two sets or rounds: a line with its time on it
   const link = (a, b) => {
     const rest = group.find((x) => x.i > a.i && x.i < b.i && x.st.kind === 'rest');
     const s = rest ? railState(rest.i) : ['done', 'cur'].includes(railState(b.i)) ? 'done' : 'todo';
-    return `<div class="rl-link ${s}" role="presentation">${rest ? `<span>${restText(rest.st.sec)}</span>` : ''}</div>`;
+    return `<span class="tk-link ${s}" role="presentation">${rest ? restText(rest.st.sec) : ''}</span>`;
   };
   let html;
-  if (!rounds) {
-    // Sets 1, 2, 3 of one exercise (or rounds of a one-move circuit), with the rests between
-    html = work.map((x, k) => `${k ? link(work[k - 1], x) : ''}${pill(x, String(x.st.set), `${circuit ? word : 'Set'} ${x.st.set}`)}`).join('');
-  } else {
+  if (!rounds) html = work.map((x, k) => `${k ? link(work[k - 1], x) : ''}${pill(x, String(x.st.set), `${circuit ? word : 'Set'} ${x.st.set}`)}`).join('');
+  else {
     const byRound = [];
     for (const x of work) (byRound[x.st.round - 1] ||= []).push(x);
     // During the rest after a round, the next round is the open one
     const showing = anchor.kind === 'rest' && S.steps[anchor.next]?.g === anchor.g ? S.steps[anchor.next] : anchor;
     const curRound = ready ? 1 : showing.round;
-    const openKey = `${anchor.g}:${curRound}`;
-    const opening = S.railOpen !== openKey;
-    S.railOpen = openKey;
-    // Moves inside a round sit together; the line between rounds is the rest between rounds
     html = byRound.map((xs, k) => {
-      const r = k + 1;
-      const gap = k ? link(byRound[k - 1][byRound[k - 1].length - 1], xs[0]) : '';
-      if (r === curRound) {
-        return `${gap}<div class="rl-round${opening ? ' opening' : ''}" role="listitem" aria-label="${word} ${r} of ${byRound.length}">
-          <div class="rl-cap">${word} ${r}</div>${xs.map((x) => pill(x, String.fromCharCode(65 + x.st.ii), x.st.name)).join('')}</div>`;
-      }
+      const r = k + 1, gap = k ? link(byRound[k - 1][byRound[k - 1].length - 1], xs[0]) : '';
+      if (r === curRound) return `${gap}<span class="tk-round" role="listitem" aria-label="${word} ${r} of ${byRound.length}"><small>${word}<b>${r}</b></small>${xs.map((x) => pill(x, String.fromCharCode(65 + x.st.ii), x.st.name)).join('')}</span>`;
       const done = !ready && xs.every((x) => x.i < S.i);
-      return `${gap}<div class="rl-pill rl-fold ${done ? 'done' : 'todo'}" role="listitem" aria-label="${word} ${r}${done ? ', done' : ''}">${done ? icon('check') : `<span class="rl-word">${word}</span><span>${r}</span>`}</div>`;
+      return `${gap}<span class="tk-pill fold ${done ? 'done' : 'todo'}" role="listitem" aria-label="${word} ${r}${done ? ', done' : ''}">${done ? icon('check') : `<b>${r}</b>`}</span>`;
     }).join('');
   }
   const unit = (circuit ? word : 'set').toLowerCase();
-  const total = first.sets;
-  const canRemove = total > Math.max(1, ready ? 1 : anchor.set);
-  return `<div class="pl-rail glass">
-    <button class="rl-btn" data-action="pl-sets" data-delta="-1" aria-label="Remove a ${unit}" ${canRemove ? '' : 'disabled'}>${icon('minus')}</button>
-    <div class="rl-list" role="list" aria-label="${rounds ? `${word}s` : 'Sets'}"><div class="rl-track">${html}</div></div>
-    <button class="rl-btn" data-action="pl-sets" data-delta="1" aria-label="Add a ${unit}" ${total >= 20 ? 'disabled' : ''}>${icon('plus')}</button>
+  const canRemove = first.sets > Math.max(1, ready ? 1 : anchor.set);
+  return `<div class="tk">
+    <button class="tk-btn" data-action="pl-sets" data-delta="-1" aria-label="Remove a ${unit}" ${canRemove ? '' : 'disabled'}>${icon('minus')}</button>
+    <div class="tk-list" role="list" aria-label="${rounds ? `${word}s` : 'Sets'}"><div class="tk-row">${html}</div></div>
+    <button class="tk-btn" data-action="pl-sets" data-delta="1" aria-label="Add a ${unit}" ${first.sets >= 20 ? 'disabled' : ''}>${icon('plus')}</button>
   </div>`;
 }
 
-/** − / + on the rail: change this exercise's sets (or this circuit's rounds) in the day's plan, then rebuild the steps. */
+/** − / + on the track: change this exercise's sets (or this circuit's rounds) in the day's plan, then rebuild the steps. */
 function changeSets(delta) {
   const cur = S.phase === 'ready' ? S.steps[0] : S.steps[S.i];
   const b = getDay(S.key)?.blocks[cur?.bi];
@@ -826,43 +858,8 @@ function changeSets(delta) {
   renderAccessory();
 }
 
-function effortLine(st, isReady) {
-  if (isReady || !st || st.kind !== 'work' || st.ramp || !S.effortShort) return '';
-  if (st.blockKind !== 'main' && st.blockKind !== 'finisher') return '';
-  return `<div class="pl-effort">${icon('gauge', 'xs')} ${esc(S.effortShort)}</div>`;
-}
-
 const setLabel = (st) => (st.sets > 1 ? `${st.circuit ? 'Round' : 'Set'} ${st.set} of ${st.sets}` : st.block);
 const amountShort = (st) => `${st.mode === 'time' ? `${st.duration} s` : `${st.reps} reps`}${st.perSide ? ' / side' : ''}`;
-
-function pacedView(st) {
-  const timerOn = !!(S.pacedEndsAt || S.pacedRemaining != null);
-  return `<div class="pl-run paced">
-    ${topBar()}
-    ${railHtml()}
-    <main class="pl-main">
-      <div class="pl-phase"><span>${esc(st.block)}</span>${S.paused ? '<span class="pl-paused">Paused</span>' : ''}</div>
-      <h1 class="pl-name balance">${esc(st.name)}</h1>
-      ${st.ramp ? '<div class="pl-sub">Light ramp-up set: about half effort</div>' : st.sets > 1 ? `<div class="pl-sub">${esc(setLabel(st))}</div>` : ''}
-      ${effortLine(st, false)}
-      ${st.atTop && st.set === st.sets ? '<div class="pl-hint">Top of your rep range. Next time, go heavier or pick a harder variation.</div>' : ''}
-      <div class="pl-stage">
-      <div class="pl-target">
-        ${timerOn
-          ? `<div class="pl-big fig num" data-pl-big>0</div><div class="pl-small" data-pl-small>seconds left</div>`
-          : `<div class="pl-big fig num">${st.mode === 'time' ? st.duration : st.reps}</div>
-             <div class="pl-small">${st.mode === 'time' ? 'seconds' : 'reps'}${st.perSide ? (st.alternating ? ' each side · alternating' : ' each side · left first') : ''}</div>`}
-      </div>
-      </div>
-      <div class="pl-rest-actions">
-        ${st.mode === 'time' && !timerOn ? `<button class="toolbar-pill glass glass-prominent glass-interactive" data-action="pl-timer">${icon('timer', 'sm')} Start Timer</button>` : ''}
-        <button class="toolbar-pill glass glass-interactive pl-howto" data-action="pl-howto" data-ex="${st.exId}">${icon('circle-play', 'sm')} How to</button>
-      </div>
-      ${upNext()}
-    </main>
-    ${pacedControls(st)}
-  </div>`;
-}
 
 function doneView() {
   const sm = S.summary || {};
@@ -885,6 +882,19 @@ function doneView() {
   </div>`;
 }
 
+/** Show a number; digits that change roll up into place. */
+function roll(node, text) {
+  const old = node.dataset.v;
+  if (old === text) return;
+  node.dataset.v = text;
+  node.classList.toggle('long', text.length > 3);
+  if (!old || old.length !== text.length || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    node.innerHTML = [...text].map((c) => `<span><i>${c}</i></span>`).join('');
+    return;
+  }
+  [...text].forEach((c, k) => { if (c !== old[k]) node.children[k].innerHTML = `<i class="in">${c}</i><i class="out" aria-hidden="true">${old[k]}</i>`; });
+}
+
 /** Per-frame updates without re-rendering. */
 function live() {
   if (!S) return;
@@ -893,38 +903,38 @@ function live() {
   if (elapsedEl) elapsedEl.textContent = fmtDuration(elapsedMs() / 1000);
   const accT = document.querySelector('[data-acc-time]');
   if (accT) accT.textContent = accessoryTime();
-  if (!el || S.phase === 'select' || S.phase === 'done') return;
+  if (!el || !hasActiveSession()) return;
   const big = el.querySelector('[data-pl-big]');
-  const small = el.querySelector('[data-pl-small]');
-  const side = el.querySelector('[data-pl-side]');
-  const ring = el.querySelector('[data-pl-ring]');
-  const st = S.steps[S.i];
+  if (!big) return;
+  const small = el.querySelector('[data-pl-small]'), st = S.steps[S.i];
+  const work = S.phase === 'run' && st.kind === 'work', timed = S.mode === 'timed';
+  const side = !work || !st.perSide ? '' : st.alternating ? 'Alternate sides' : onRightSide(st, t) ? 'Right side' : 'Left side';
+  const say = (text, sd = side) => { const html = `${S.paused ? '<b>Paused</b> · ' : ''}${esc(text)}${sd ? ` · <b>${sd}</b>` : ''}`; if (small.dataset.v !== html) { small.dataset.v = html; small.innerHTML = html; } };
+  let left = 1;   // share of the time still to go, for the ring and the pill
 
-  if (S.mode !== 'timed' && st.kind === 'work') {
-    if (S.pacedEndsAt || S.pacedRemaining != null) {
-      const rem = S.pacedEndsAt ? Math.max(0, S.pacedEndsAt - t) : S.pacedRemaining;
-      if (big) big.textContent = Math.ceil(rem / 1000);
-      if (st.perSide && small) small.textContent = rem > S.pacedTotal / 2 ? 'Left side' : 'Right side';
-      else if (st.alternating && small) small.textContent = 'seconds left · alternate sides';
-    }
+  if (!timed && work && !(S.pacedEndsAt || S.pacedRemaining != null)) {
+    roll(big, String(st.mode === 'time' ? st.duration : st.reps));
+    say(st.mode === 'time' ? 'seconds' : 'reps', st.perSide ? (st.alternating ? 'Each side, alternating' : 'Each side, left first') : '');
     return;
   }
-  const len = S.phase === 'ready' ? settings().getReady * 1000 : phaseLength(st) * 1000;
-  const rem = S.paused ? S.remainingMs : Math.max(0, S.phaseEndsAt - t);
-  const frac = len ? 1 - rem / len : 1;
-  if (ring) ring.setAttribute('stroke-dashoffset', (parseFloat(ring.dataset.c) * frac).toFixed(1));
-  const secs = Math.ceil(rem / 1000);
-  if (S.phase === 'run' && st.kind === 'work' && st.mode === 'reps') {
-    const rep = currentRep(st, t);
-    if (big) big.textContent = rep.inSide;
-    if (small) small.textContent = `of ${st.reps} reps · ${secs}s`;
-    if (side) side.textContent = rep.side;
+  const len = !timed && work ? S.pacedTotal : phaseLength(st) * 1000;
+  const rem = !timed && work ? (S.pacedEndsAt ? Math.max(0, S.pacedEndsAt - t) : S.pacedRemaining) : S.paused ? S.remainingMs : Math.max(0, S.phaseEndsAt - t);
+  const secs = Math.ceil(rem / 1000), counting = timed && work && st.mode === 'reps';
+  left = len ? Math.min(1, rem / len) : 0;
+  if (counting) {
+    roll(big, String(currentRep(st, t).inSide));
+    say(`of ${st.reps} reps · ${fmtDuration(secs)}`);
   } else {
-    if (big) { big.textContent = secs >= 60 ? fmtDuration(secs) : secs; big.classList.toggle('long', secs >= 60); }
-    if (small) small.textContent = S.phase === 'ready' ? 'seconds' : st.kind === 'rest' ? (secs >= 60 ? 'rest' : 'seconds rest') : `of ${st.duration}s${st.perSide ? ' each side' : ''}`;
-    if (side) side.textContent = st.kind !== 'work' ? '' : st.perSide ? (t - S.phaseStart < st.workSec * 500 ? 'Left side' : 'Right side') : st.alternating ? 'Alternate sides' : '';
+    roll(big, secs >= 60 ? fmtDuration(secs) : String(secs));
+    say(S.phase === 'ready' ? 'until you start' : st.kind === 'rest' ? 'until the next set' : 'seconds left');
   }
-  if (big) big.classList.toggle('pulse', secs <= 3 && !(S.phase === 'run' && st.kind === 'work' && st.mode === 'reps'));
+  big.classList.toggle('last', secs <= 3 && !counting);
+  const ring = el.querySelector('[data-pl-ring]'), fill = el.querySelector('[data-pl-fill]');
+  if (ring) ring.setAttribute('stroke-dashoffset', (parseFloat(ring.dataset.c) * (1 - left)).toFixed(1));
+  if (fill) fill.style.width = `${((1 - left) * 100).toFixed(1)}%`;
+  // Three seconds into a timed set, Back starts this set again
+  const back = el.querySelector('[data-pl-back]');
+  if (back && timed && work && t - S.phaseStart > 3000 && !back.dataset.again) { back.dataset.again = '1'; back.disabled = false; back.innerHTML = `<small>Restart</small><b class="truncate">${esc(setName(st))}</b>`; }
 }
 
 /* ---------- Accessory (mini player above the tab bar) ---------- */
@@ -975,11 +985,7 @@ export const actions = {
   'pl-mute': () => toggleMute(),
   'pl-sets': (b) => changeSets(+b.dataset.delta),
   'pl-done': () => { hide(true); S = null; renderAccessory(); },
-  'pl-howto': (b) => {
-    // Pause only if something is counting down; an untimed own-pace set keeps the workout clock running
-    if (S && !S.paused && S.phase !== 'select' && S.phase !== 'done' && countdownRunning()) togglePause();
-    openSheet(exerciseView(b.dataset.ex), { detent: 'large' });
-  },
+  'pl-howto': (b) => { if (!el?.dataset.dragged) openHowTo(b.dataset.ex || undefined); },
 };
 
 export function onKey(e) {

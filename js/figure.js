@@ -1,0 +1,252 @@
+// The 3D man on the workout screen: loads figure/man.bin, poses him with rig.js and draws him
+// with WebGL 2. The files in figure/ are made by tools/build-figure.py.
+
+import { makeRig, flow, alive, rotate, add, sub, mul, unit, cross } from './rig.js';
+import { MOVES, REGIONS } from './moves.js';
+
+export const hasFigure = (exId) => !!MOVES[exId];
+
+/* ---------- Model file ---------- */
+
+let modelPromise = null;
+export function loadModel() {
+  modelPromise ||= (async () => {
+    const res = await fetch(new URL('../figure/man.bin', import.meta.url));
+    if (!res.ok) throw new Error(`figure: ${res.status}`);
+    let buf = await res.arrayBuffer();
+    if (new DataView(buf).getUint16(0) === 0x1f8b) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();   // some servers unpack it themselves
+    const n = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+    const types = { position: Uint16Array, normal: Int8Array, bone: Uint8Array, weight: Uint8Array, uv: Uint16Array, part: Uint8Array, crease: Int8Array, muscle: Uint8Array, index: Uint32Array };
+    const a = {};
+    for (const [k, [at, size]] of Object.entries(head.arrays)) a[k] = new types[k](buf, 4 + n + at, size);
+    const picture = async (name) => createImageBitmap(await (await fetch(new URL(`../figure/${name}.jpg`, import.meta.url))).blob());
+    const [skin, eye] = await Promise.all([picture('skin'), picture('eye')]);
+    return { ...head, a, skin, eye, solve: makeRig(head.joints, head.bones) };
+  })().catch((e) => { modelPromise = null; throw e; });
+  return modelPromise;
+}
+
+/* ---------- Shaders ---------- */
+
+const LIGHT = `
+uniform vec3 eye, KEY, RIM, RIM2;   // the lamps turn with the camera, so he is lit well from any side
+uniform mat4 lightVP; uniform highp sampler2D shade;
+// Soft shadow of the key light. The depths are compared here, because the built-in comparison
+// (sampler2DShadow) always answers "in shadow" in the iOS simulator.
+float lit(vec3 p, vec3 n) {
+  vec4 s = lightVP * vec4(p + n * 0.012, 1.0); vec3 c = s.xyz * 0.5 + 0.5; float size = float(textureSize(shade, 0).x), v = 0.0;
+  if (c.x < 0.0 || c.y < 0.0 || c.x > 1.0 || c.y > 1.0) return 1.0;
+  vec2 q = c.xy * size - 0.5, f = fract(q); ivec2 at = ivec2(floor(q)) - 1, last = ivec2(int(size) - 1);
+  vec4 wx = vec4(1.0 - f.x, 1.0, 1.0, f.x), wy = vec4(1.0 - f.y, 1.0, 1.0, f.y);
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) v += step(c.z - 0.0022, texelFetch(shade, clamp(at + ivec2(i, j), ivec2(0), last), 0).r) * wx[i] * wy[j];
+  return v / 9.0;
+}
+vec3 light(vec3 p, vec3 n, vec3 col, float gloss, float shine, float open) {
+  vec3 v = normalize(eye - p), k = normalize(KEY), h = normalize(k + v);
+  float nl = dot(n, k), sh = lit(p, n), d = mix(max(nl, 0.0), smoothstep(-0.16, 1.0, nl), 0.45) * mix(0.10, 1.0, sh);
+  vec3 sky = mix(vec3(0.075, 0.08, 0.095), vec3(0.24, 0.255, 0.29), n.y * 0.5 + 0.5) * open;
+  vec3 warm = mix(vec3(1.0), vec3(1.16, 0.86, 0.74), (1.0 - smoothstep(0.0, 0.5, nl)) * 0.7);
+  float edge = pow(1.0 - max(dot(n, v), 0.0), 2.6);
+  vec3 rim = vec3(0.75, 0.85, 1.0) * (max(dot(n, normalize(RIM)), 0.0) * 0.55 + max(dot(n, normalize(RIM2)), 0.0) * 0.28) * (0.25 + edge * 1.6) * open;
+  return col * (sky + vec3(1.34, 1.23, 1.10) * d * warm * open + rim) + vec3(1.0, 0.96, 0.9) * pow(max(dot(n, h), 0.0), gloss) * shine * sh * open + rim * shine * 0.5;
+}
+vec3 film(vec3 c) { c *= 1.05; c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }`;
+
+const SKIN = (bones) => `
+layout(location=0) in vec3 position; layout(location=2) in uvec4 bone; layout(location=3) in vec4 weight;
+uniform vec4 B[${bones * 3}]; uniform vec3 lo, span;
+mat4x3 blend() { mat3x4 m = mat3x4(0.0); for (int i = 0; i < 4; i++) { int k = int(bone[i]) * 3; m += mat3x4(B[k], B[k + 1], B[k + 2]) * weight[i]; } return transpose(m); }
+vec3 rest() { return lo + position * span; }`;
+
+const BODY_VS = (bones) => `#version 300 es
+precision highp float; ${SKIN(bones)}
+layout(location=1) in vec3 normal; layout(location=4) in vec2 uv; layout(location=5) in float crease; layout(location=6) in vec2 work; layout(location=7) in uint part;
+uniform mat4 VP; out vec3 wp, wn; out vec2 tx, wk; out float cr; flat out uint kind;
+void main() { mat4x3 m = blend(); wp = m * vec4(rest(), 1.0); wn = mat3(m) * normal; tx = uv; wk = work; cr = crease; kind = part; gl_Position = VP * vec4(wp, 1.0); }`;
+
+const BODY_FS = `#version 300 es
+precision highp float; ${LIGHT}
+in vec3 wp, wn; in vec2 tx, wk; in float cr; flat in uint kind; uniform float glow; uniform sampler2D skin, iris; out vec4 o;
+void main() {
+  vec3 n = normalize(wn), col; float gloss = 24.0, shine = 0.13, open = 1.0 - clamp(cr, 0.0, 1.0) * 0.30, lay = 0.0;
+  if (kind == 0u) {
+    col = texture(skin, tx).rgb; col = pow(col, vec3(2.2));
+    float skinny = smoothstep(0.03, 0.10, col.r);          // hair and briefs are nearly black
+    shine *= mix(0.25, 1.0, skinny); lay = mix(0.30, 0.74, skinny);
+  } else { col = pow(texture(iris, tx).rgb, vec3(2.2)) * 0.6; shine = 0.5; gloss = 120.0; }
+  float y = smoothstep(0.22, 0.78, wk.y), r = smoothstep(0.22, 0.78, wk.x), tone = clamp(dot(col, vec3(0.3, 0.6, 0.1)) * 3.4, 0.35, 1.25);
+  col = mix(col, vec3(0.86, 0.50, 0.03) * tone, y * lay * (1.0 - r)); col = mix(col, vec3(0.86, 0.06, 0.04) * tone, r * lay);
+  vec3 c = light(wp, n, col, gloss, shine, open); c += vec3(0.34, 0.02, 0.01) * r * glow * lay;
+  o = vec4(film(c), 1.0);
+}`;
+
+const GEAR_VS = `#version 300 es
+precision highp float; layout(location=0) in vec3 position; layout(location=1) in vec3 normal; uniform mat4 VP, M; out vec3 wp, wn;
+void main() { wp = (M * vec4(position, 1.0)).xyz; wn = mat3(M) * normal; gl_Position = VP * vec4(wp, 1.0); }`;
+const GEAR_FS = `#version 300 es
+precision highp float; ${LIGHT}
+in vec3 wp, wn; uniform vec3 color; uniform vec2 finish; out vec4 o;
+void main() { o = vec4(film(light(wp, normalize(wn), color, finish.x, finish.y, 1.0)), 1.0); }`;
+
+const FLOOR_FS = `#version 300 es
+precision highp float; ${LIGHT}
+in vec3 wp, wn; out vec4 o; uniform vec3 near;
+void main() {
+  float r = length(wp.xz - near.xz), pool = exp(-r * r * 0.30), sh = lit(wp, vec3(0.0, 1.0, 0.0));
+  float under = 1.0 - 0.5 * exp(-r * r * 7.0);
+  vec3 c = vec3(0.105, 0.115, 0.135) * pool * mix(0.30, 1.0, sh) * under; o = vec4(film(c), smoothstep(5.2, 1.2, r));
+}`;
+
+const DEPTH_VS = (bones) => `#version 300 es
+precision highp float; ${SKIN(bones)} uniform mat4 VP; void main() { gl_Position = VP * vec4(blend() * vec4(rest(), 1.0), 1.0); }`;
+const DEPTH_GEAR_VS = `#version 300 es
+precision highp float; layout(location=0) in vec3 position; uniform mat4 VP, M; void main() { gl_Position = VP * M * vec4(position, 1.0); }`;
+const DEPTH_FS = `#version 300 es
+precision mediump float; void main() {}`;
+
+/* ---------- Small matrix kit (column-major) ---------- */
+
+const mat = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+const lookAt = (e, t) => { const z = unit(sub(e, t)), x = unit(cross([0, 1, 0], z)), y = cross(z, x); const d = (v) => -(v[0] * e[0] + v[1] * e[1] + v[2] * e[2]); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, d(x), d(y), d(z), 1]); };
+const lens = (fov, asp, n, f) => { const s = 1 / Math.tan(fov * Math.PI / 360); return new Float32Array([s / asp, 0, 0, 0, 0, s, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]); };
+const box = (w, h, n, f) => new Float32Array([1 / w, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, -2 / (f - n), 0, 0, 0, -(f + n) / (f - n), 1]);
+const place = (q, p, k = 1) => { const x = mul(rotate(q, [1, 0, 0]), k), y = mul(rotate(q, [0, 1, 0]), k), z = mul(rotate(q, [0, 0, 1]), k); return new Float32Array([...x, 0, ...y, 0, ...z, 0, ...p, 1]); };
+
+/* ---------- Gear, built from tubes and turned shapes ---------- */
+
+function tube(path, radius, sides = 14, closed = false) {
+  const P = [], N = [], I = [], n = path.length;
+  let ref = [0, 0, 1];
+  path.forEach((p, i) => {
+    const t = unit(sub(path[closed ? (i + 1) % n : Math.min(n - 1, i + 1)], path[closed ? (i + n - 1) % n : Math.max(0, i - 1)]));
+    const u = unit(sub(ref, mul(t, ref[0] * t[0] + ref[1] * t[1] + ref[2] * t[2]))), w = cross(t, u); ref = u;
+    const r = typeof radius === 'function' ? radius(i / (n - 1)) : radius;
+    for (let k = 0; k < sides; k++) { const a = k / sides * Math.PI * 2, d = add(mul(u, Math.cos(a)), mul(w, Math.sin(a))); P.push(...add(p, mul(d, r))); N.push(...d); }
+  });
+  for (let i = 0; i < (closed ? n : n - 1); i++) for (let k = 0; k < sides; k++) { const a = i * sides + k, b = i * sides + (k + 1) % sides, c = ((i + 1) % n) * sides + k, d = ((i + 1) % n) * sides + (k + 1) % sides; I.push(a, b, c, b, d, c); }
+  return { P, N, I };
+}
+function ball(r, flat = -1, c = [0, 0, 0]) {   // a sphere with its underside cut flat at `flat`
+  const P = [], N = [], I = [], a = 28, b = 20;
+  for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) { const t = j / b * Math.PI, f = i / a * Math.PI * 2, d = [Math.sin(t) * Math.cos(f), Math.cos(t), Math.sin(t) * Math.sin(f)], cut = d[1] * r < flat; P.push(c[0] + d[0] * r, c[1] + Math.max(d[1] * r, flat), c[2] + d[2] * r); N.push(...(cut ? [0, -1, 0] : d)); }
+  for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) { const k = j * (a + 1) + i; I.push(k, k + 1, k + a + 1, k + 1, k + a + 2, k + a + 1); }
+  return { P, N, I };
+}
+const join = (...ms) => ms.reduce((o, m) => { const k = o.P.length / 3; o.P.push(...m.P); o.N.push(...m.N); o.I.push(...m.I.map((i) => i + k)); return o; }, { P: [], N: [], I: [] });
+
+/** Origin at the middle of the grip, handle on top, bell below. */
+function kettlebell() {
+  const path = []; for (let i = 0; i <= 26; i++) { const a = Math.PI * (1.16 - 1.32 * i / 26); path.push([Math.cos(a) * 0.061, Math.sin(a) * 0.052 - 0.006 - Math.max(0, -Math.sin(a)) * 0.05, 0]); }
+  return join(tube(path, (t) => 0.0158 + 0.005 * Math.abs(t * 2 - 1) ** 6), ball(0.094, -0.082, [0, -0.142, 0]));
+}
+
+const GEAR = {
+  // Held by the horns: upright between the two hands
+  goblet: { build: kettlebell, color: [0.035, 0.038, 0.045], finish: [34, 0.32], at: ({ held, bones }) => place(bones.chest.q, add(mul(add(held.L.p, held.R.p), 0.5), rotate(bones.chest.q, [0, 0.012, 0]))) },
+};
+
+/* ---------- Renderer ---------- */
+
+export async function createFigure(canvas) {
+  const model = await loadModel();
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false, powerPreference: 'low-power' });
+  if (!gl) throw new Error('figure: no WebGL 2');
+  const { a, bones: BONES, joints: J, muscles } = model;
+
+  const compile = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name.replace('[0]', '')] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  };
+  const body = compile(BODY_VS(BONES.length), BODY_FS), gear = compile(GEAR_VS, GEAR_FS), floor = compile(GEAR_VS, FLOOR_FS);
+  const bodyDepth = compile(DEPTH_VS(BONES.length), DEPTH_FS), gearDepth = compile(DEPTH_GEAR_VS, DEPTH_FS);
+
+  const attr = (loc, data, size, type, norm, int) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); if (int) gl.vertexAttribIPointer(loc, size, type, 0, 0); else gl.vertexAttribPointer(loc, size, type, norm, 0, 0); return b; };
+  const elements = (data) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW); };
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  attr(0, a.position, 3, gl.UNSIGNED_SHORT, true); attr(1, a.normal, 3, gl.BYTE, true); attr(2, a.bone, 4, gl.UNSIGNED_BYTE, false, true); attr(3, a.weight, 4, gl.UNSIGNED_BYTE, true);
+  attr(4, a.uv, 2, gl.UNSIGNED_SHORT, true); attr(5, a.crease, 1, gl.BYTE, true); attr(7, a.part, 1, gl.UNSIGNED_BYTE, false, true);
+  const work = new Uint8Array(model.vertices * 2), workBuf = attr(6, work, 2, gl.UNSIGNED_BYTE, true); elements(a.index);
+
+  const picture = (bitmap) => {
+    const t = gl.createTexture(), aniso = gl.getExtension('EXT_texture_filter_anisotropic'); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (aniso) gl.texParameteri(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    return t;
+  };
+  const skinTex = picture(model.skin), eyeTex = picture(model.eye);
+
+  const mesh = (m) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); attr(0, new Float32Array(m.P), 3, gl.FLOAT); attr(1, new Float32Array(m.N), 3, gl.FLOAT); elements(new Uint16Array(m.I)); return { v, n: m.I.length }; };
+  const ground = mesh({ P: [-7, 0, -7, 7, 0, -7, 7, 0, 7, -7, 0, 7], N: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], I: [0, 2, 1, 0, 3, 2] }), gearMesh = {};
+
+  const SHADOW = 1024, shadowTex = gl.createTexture(), shadowFbo = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW, SHADOW);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  let move = null, moveId = '', poseAt = null;
+  const boneData = new Float32Array(BONES.length * 12);
+  const span = sub(model.hi, model.lo);
+
+  /** Colour the muscles: red and yellow lists of library names. */
+  function paintMuscles(red = [], yellow = []) {
+    work.fill(0);
+    for (const [list, ch] of [[red, 0], [yellow, 1]]) for (const name of list) for (const region of REGIONS[name] || [name]) {
+      const m = muscles.indexOf(region); if (m < 0) continue;
+      const base = m * model.vertices; for (let i = 0; i < model.vertices; i++) work[i * 2 + ch] = Math.max(work[i * 2 + ch], a.muscle[base + i]);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, workBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, work);
+  }
+
+  function setMove(exId) {
+    if (exId === moveId) return;
+    moveId = exId; move = MOVES[exId] || null;
+    if (move) { paintMuscles(move.red, move.yellow); poseAt = flow(move.frames); }
+  }
+
+  /** Draw him `phase` reps in (2.5 = halfway through the third); view.sec: seconds per rep. view adds to the move's own camera: { turn, up, far, glow },
+   *  or fit: { top, bottom, left, right } stands him inside that part of the canvas (0–1). */
+  function draw(phase, view = {}) {
+    if (!move) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5), W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
+    if (!W || !H) return;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const pose = alive(poseAt(phase), phase, view.sec, move.calm), solved = model.solve(pose);
+    BONES.forEach((b, i) => {
+      const { q, p } = solved.bones[b], x = rotate(q, [1, 0, 0]), y = rotate(q, [0, 1, 0]), z = rotate(q, [0, 0, 1]), t = sub(p, rotate(q, J[b]));
+      for (let r = 0; r < 3; r++) boneData.set([x[r], y[r], z[r], t[r]], i * 12 + r * 4);
+    });
+    const g = move.gear && GEAR[move.gear]; const gm = g && (gearMesh[move.gear] ||= mesh(g.build())), M = g && g.at(solved);
+
+    const c = { ...move.view, ...view };
+    if (view.fit) {   // far enough back that he fits, with his middle on the middle of that space
+      const { tall = 1.9, wide = 1.15 } = move.view, lensH = 2 * Math.tan((c.fov || 27) * Math.PI / 360), room = view.fit.bottom - view.fit.top;
+      c.far = Math.max(tall / (room * lensH), wide / (W / H * (view.fit.right - view.fit.left) * lensH)); c.aim = tall / 2 - 0.02;
+      c.shiftX = 1 - view.fit.left - view.fit.right; c.shiftY = view.fit.top + view.fit.bottom - 1;
+    }
+    const th = (move.view.turn + (view.turn || 0)) * Math.PI / 180, el = (c.up || 0) * Math.PI / 180, far = c.far;
+    const aim = [0, c.aim, c.z || 0], eye = add(aim, [-Math.sin(th) * Math.cos(el) * far, Math.sin(el) * far, Math.cos(th) * Math.cos(el) * far]);
+    const P = lens(c.fov || 27, W / H, Math.max(0.3, far - 3), far + 9); P[8] = c.shiftX || 0; P[9] = c.shiftY || 0;
+    const lamp = (v) => [v[0] * Math.cos(th) - v[2] * Math.sin(th), v[1], v[0] * Math.sin(th) + v[2] * Math.cos(th)], key = lamp([-0.62, 0.78, 0.36]);
+    const VP = mat(P, lookAt(eye, aim)), L = mat(box(1.35, 1.35, 0.1, 6), lookAt(add(aim, mul(unit(key), 3)), aim));
+
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(bodyDepth.p); gl.uniform4fv(bodyDepth.u.B, boneData); gl.uniform3fv(bodyDepth.u.lo, model.lo); gl.uniform3fv(bodyDepth.u.span, span); gl.uniformMatrix4fv(bodyDepth.u.VP, false, L);
+    gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, model.triangles * 3, gl.UNSIGNED_INT, 0);
+    if (gm) { gl.useProgram(gearDepth.p); gl.uniformMatrix4fv(gearDepth.u.VP, false, L); gl.uniformMatrix4fv(gearDepth.u.M, false, M); gl.bindVertexArray(gm.v); gl.drawElements(gl.TRIANGLES, gm.n, gl.UNSIGNED_SHORT, 0); }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (const [i, t] of [[1, skinTex], [2, eyeTex], [0, shadowTex]]) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }
+    const use = (s) => { gl.useProgram(s.p); gl.uniformMatrix4fv(s.u.VP, false, VP); gl.uniformMatrix4fv(s.u.lightVP, false, L); gl.uniform3fv(s.u.eye, eye); gl.uniform1i(s.u.shade, 0); gl.uniform3fv(s.u.KEY, key); gl.uniform3fv(s.u.RIM, lamp([0.78, 0.34, -0.52])); gl.uniform3fv(s.u.RIM2, lamp([-0.8, 0.25, -0.55])); };
+    const id = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); use(floor); gl.uniformMatrix4fv(floor.u.M, false, id); gl.uniform3fv(floor.u.near, solved.bones.pelvis.p); gl.bindVertexArray(ground.v); gl.drawElements(gl.TRIANGLES, ground.n, gl.UNSIGNED_SHORT, 0); gl.disable(gl.BLEND);
+    use(body); gl.uniform4fv(body.u.B, boneData); gl.uniform3fv(body.u.lo, model.lo); gl.uniform3fv(body.u.span, span); gl.uniform1f(body.u.glow, view.glow || 0); gl.uniform1i(body.u.skin, 1); gl.uniform1i(body.u.iris, 2); gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, model.triangles * 3, gl.UNSIGNED_INT, 0);
+    if (gm) { use(gear); gl.uniformMatrix4fv(gear.u.M, false, M); gl.uniform3fv(gear.u.color, g.color); gl.uniform2fv(gear.u.finish, g.finish); gl.bindVertexArray(gm.v); gl.drawElements(gl.TRIANGLES, gm.n, gl.UNSIGNED_SHORT, 0); }
+  }
+
+  return { setMove, paintMuscles, draw, destroy: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
+}

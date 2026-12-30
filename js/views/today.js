@@ -3,7 +3,7 @@
 import { icon } from '../icons.js';
 import { esc } from '../ui.js';
 import { EX } from '../data.js';
-import { todayKey, addDays, fmtLong, relativeLabel, weekdayLetters, diffDays, fmtMinutes } from '../dates.js';
+import { todayKey, addDays, fmt, fmtLong, relativeLabel, weekdayLetters, diffDays, fmtMinutes } from '../dates.js';
 import { getDay, isDone, upNext, weekSummary, streaks, planProgress, dayStatus, totals, activeProfile } from '../store.js';
 import { countExercises, estimateSeconds } from '../generator.js';
 import { workoutPhoto } from '../photos.js';
@@ -43,6 +43,12 @@ function greeting() {
   </button>`;
 }
 
+/** When a plan begins, short enough for its tile: Tomorrow, Mon, 14 Jan. */
+function startsOn(key, today) {
+  const d = diffDays(today, key);
+  return d <= 1 ? relativeLabel(key, today) : fmt(key, d < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+}
+
 /** Three figures: this week's workouts, the streak, and how far the plan is. */
 function stats(s, today) {
   const wk = weekSummary(s, today);
@@ -51,7 +57,7 @@ function stats(s, today) {
   const tiles = [
     ['dumbbell', `${wk.done}/${wk.planned}`, 'This week', 'calendar'],
     ['flame', `${st.current} ${st.current === 1 ? 'day' : 'days'}`, 'Streak', 'calendar'],
-    prog ? ['flag', `${prog.pct}%`, prog.started ? `Week ${prog.week} of ${prog.weeks}` : `Starts ${relativeLabel(prog.range.start, today)}`, 'plan']
+    prog ? ['flag', `${prog.pct}%`, prog.started ? `Week ${prog.week} of ${prog.weeks}` : `Starts ${startsOn(prog.range.start, today)}`, 'plan']
       : ['trophy', totals(s).workouts, 'Workouts', 'calendar'],
   ];
   return `<div class="stats">${tiles.map(([ic, value, label, tab]) => `<button class="stat" data-action="go-tab" data-tab="${tab}">
@@ -74,7 +80,7 @@ function weekChart(s, today) {
   const max = Math.max(20, ...bars.map((b) => b.value));
   return `<section class="card chart-card">
     <div class="chart-head"><div class="section-title">Minutes</div><div class="chart-total"><span>This week</span><b class="fig num">${wk.minutes} min</b></div></div>
-    <div class="chart">
+    <div class="chart ${bars.some((b) => b.value) ? '' : 'is-empty'}">
       ${bars.map((b, i) => {
         const mark = b.done ? 'check' : b.day?.type === 'rest' ? 'moon' : '';
         const what = b.day?.type === 'rest' ? 'Rest day' : b.value ? `${b.value} min` : 'Nothing planned';

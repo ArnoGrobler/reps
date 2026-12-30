@@ -70,6 +70,10 @@ js/generator.js         Plan generator (evidence-based), progression, workout fl
 js/data/templates.js    Proven workouts from published studies
 docs/                   programming-evidence.md: sources for every training number
 js/player.js            Workout mode (timed and own pace)
+js/stage.js             What fills the workout screen: the 3D man, or a still from the video
+js/figure.js            Loads and draws the 3D man (WebGL 2); files in figure/, made by tools/build-figure.py
+js/rig.js               Poses him: hips, back, hands and feet in, every joint out; smooth motion between frames
+js/moves.js             The key frames, muscles and camera of each exercise he can do
 js/wizard.js            Plan setup flow
 js/store.js             Profiles, per-profile state, local storage
 js/sync.js              GitHub Gist sync and merge

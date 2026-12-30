@@ -37,6 +37,15 @@ const BY_FOCUS = {
 const SHAPE = 1.62;    // width / height of .wk-photo in app.css
 const PERSON_X = 0.7;  // where on the card the person should land
 
+/** Inline style for a still of one exercise with the person in the middle, or '' if none is clean. */
+export function exercisePhoto(exId, shape) {
+  const spot = STILLS[exId];
+  if (!spot || !EX[exId]?.video?.youtubeId) return '';
+  const [x, y, zoom] = spot, tall = zoom * 0.86, w = tall * (16 / 9) / shape;   // picture size over box size
+  const px = w === 1 ? 0.5 : clamp((0.5 - x * w) / (1 - w)), py = tall === 1 ? 0.5 : clamp((0.5 - y * tall) / (1 - tall));
+  return `background-image:url(https://i.ytimg.com/vi/${EX[exId].video.youtubeId}/maxresdefault.jpg);background-size:auto ${(tall * 100).toFixed(0)}%;background-position:${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
+}
+
 const clamp = (v) => Math.min(1, Math.max(0, v));
 
 /** Inline style for a workout's photo. The same date always gets the same picture. */
