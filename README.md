@@ -14,7 +14,7 @@ A home workout planner and tracker with an iOS 26 Liquid Glass interface. Plain 
   - *Timed:* a get-ready countdown, a rep counter paced to each exercise, countdowns for work and rest, Back and Next buttons that say where they lead, +15 s rest, voice cues and beeps. The screen stays on while it runs.
   - *Own pace:* one set at a time, with a big Done button; the rests between sets still count down.
   - You can minimise a workout to a mini-player above the tab bar. Finishing marks the day complete, and you can also mark any day done by hand.
-- **Exercise library.** 148 exercises, each with steps, coaching cues, muscles, and a YouTube demo that plays inside the app. Swipe left on an exercise to stop it being suggested; if upcoming workouts use it, pick a replacement and those workouts are updated.
+- **Exercise library.** 159 exercises, each with steps, coaching cues, muscles, and a YouTube demo that plays inside the app. Swipe left on an exercise to stop it being suggested; if upcoming workouts use it, pick a replacement and those workouts are updated.
 - **Profiles.** "Who's training?" on first launch (and optionally every launch). Each person has their own plan, history, settings, photo and hidden exercises. The avatar at top right opens the account sheet and switches profiles.
 - **Sync across devices.** Each profile can sync to a secret GitHub Gist (see below).
 - **Gestures.** Press and slide along the tab bar to move a glass bubble between tabs; drag the workout mini-player up to open the full workout. During a workout, swipe up on the man to come closer and down to step back, or sideways to turn him; the zoom stays as you set it.

@@ -248,39 +248,57 @@ function chooser(exercises, { equipment, level, rng }) {
   };
 }
 
-/** Order cool-down holds kneeling → lying → final rest, so you only get down to the floor once. */
-function sortFlow(items, exMap) {
-  return items.sort((a, b) => (exMap[a.exId]?.flow ?? 99) - (exMap[b.exId]?.flow ?? 99));
+/* ---------- The fixed warm-up and cool-down ---------- */
+
+// The same before and after every workout, in this order (the user's own routine). The warm-up ends
+// with a light set of the workout's first loaded move, added where the workout is built.
+const WARM_UP = [
+  ['cat-cow', { reps: 8 }],
+  ['cat-cow-circles', { duration: 40 }],
+  ['downward-dog', { duration: 40 }],
+  ['one-handed-dog', { reps: 5 }],
+  ['worlds-greatest-stretch', { reps: 5 }],
+  ['band-arm-circles', { reps: 10 }],
+  ['squat-to-stand', { reps: 8 }],
+];
+const COOL_DOWN = [['pigeon-stretch', { duration: 60 }], ['bridge-pose', { duration: 90 }], ['plow-pose', { duration: 90 }]];
+export const ROUTINE_VERSION = 1;   // plans carry this once their days use the lists above
+
+/** Moves the user has hidden are left out. `idFor` gives repeatable ids where devices must agree. */
+function fixedItems(list, exMap, idFor = () => uid('i')) {
+  return list.filter(([id]) => exMap[id]).map(([exId, amount], i) => ({
+    id: idFor(i), exId, mode: amount.duration ? 'time' : 'reps', sets: 1, reps: 10, duration: 30, ...amount, rest: TRANSITION,
+  }));
 }
+const warmUpBlock = (exMap, extra = [], id = uid('b'), idFor) => ({ id, kind: 'warmup', name: 'Warm-Up', format: 'circuit', rounds: 1, roundRest: 0, items: [...fixedItems(WARM_UP, exMap, idFor), ...extra] });
+const coolDownBlock = (exMap, id = uid('b'), idFor) => ({ id, kind: 'cooldown', name: 'Cool-Down', format: 'circuit', rounds: 1, roundRest: 0, items: fixedItems(COOL_DOWN, exMap, idFor) });
+
+/** Seconds a session may take: the chosen time, but the workout itself always gets 60% of it, and no less than 7 minutes. */
+const sessionBudget = (minutes, blocks, exMap) => Math.max(minutes * 60, Math.max(minutes * 36, 420) + estimateSeconds({ type: 'workout', blocks: blocks.filter((b) => b.kind === 'warmup' || b.kind === 'cooldown') }, exMap));
 
 /**
- * Plans made before the yoga cool-downs: swap the plain stretches in upcoming, not-done cool-downs
- * for yoga holds. Seeded by date, so every device makes the same swap. Returns how many days changed.
+ * Plans made before the fixed warm-up and cool-down: put them on every upcoming workout that is not
+ * done or in progress, and leave the workout itself alone. Every device makes the same change.
+ * Returns how many days changed.
  */
-export function yogaCooldowns(plan, exercises, { fromKey, isDone }) {
+export function useFixedRoutine(plan, exercises, { fromKey, skip }) {
   const exMap = indexExercises(exercises);
-  const equipment = plan.equipment || ['bodyweight'];
-  const pool = exercises.filter((e) => e.yoga && e.pattern === 'stretch' && e.roles.includes('cooldown') && canDo(e, equipment));
+  const apply = (d, key) => {
+    const old = d.blocks.find((b) => b.kind === 'warmup');
+    if (!old || TEMPLATE[d.template]?.standalone || d.blocks.some((b) => b.standalone)) return false;   // recovery days and sessions with their own warm-up
+    const id = (part) => `${part}-${key}`, idFor = (part) => (i) => `${part}-${key}-${i}`;
+    const rest = d.blocks.filter((b) => b.kind !== 'warmup' && b.kind !== 'cooldown');
+    d.blocks = [warmUpBlock(exMap, old.items.filter((it) => it.ramp), id('w'), idFor('w')), ...rest, coolDownBlock(exMap, id('c'), idFor('c'))];
+    return true;
+  };
   let changed = 0;
   for (const [k, d] of Object.entries(plan.days)) {
-    if (k < fromKey || d.type !== 'workout' || isDone(k)) continue;
-    const b = d.blocks.find((x) => x.kind === 'cooldown');
-    if (!b || b.items.every((it) => exMap[it.exId]?.yoga)) continue;
-    const rng = mulberry32([...k].reduce((h, c) => h * 31 + c.charCodeAt(0), 7));
-    const used = new Set(b.items.map((it) => it.exId));
-    for (const it of b.items) {
-      if (exMap[it.exId]?.yoga) continue;
-      const options = pool.filter((e) => !used.has(e.id) && e.level <= (plan.level || 2));
-      if (!options.length) break;
-      const ex = options[Math.floor(rng() * options.length)];
-      used.add(ex.id);
-      it.exId = ex.id;
-      it.mode = 'time';
-    }
-    sortFlow(b.items, exMap);
+    if (k < fromKey || d.type !== 'workout' || skip(k) || !apply(d, k)) continue;
     d.estSec = estimateSeconds(d, exMap);
     changed++;
   }
+  if (plan.routine) apply(plan.routine, 'daily');
+  plan.routineVersion = ROUTINE_VERSION;
   return changed;
 }
 
@@ -301,15 +319,13 @@ const blockOf = (fields) => ({ id: uid('b'), rounds: 1, roundRest: 0, ...fields,
 
 function buildTemplate({ focus, minutes, goal, level, load, equipment, exercises, exMap, rng, week, slot }) {
   const pick = chooser(exercises, { equipment, level, rng });
-  const pickYoga = chooser(exercises.filter((e) => e.yoga), { equipment, level, rng });
   const ctx = { session: new Set(), week, equipUse: {} };
-  const budget = minutes * 60;
   const opts = { goal, level, load };
   const allowed = new Set(exercises.map((e) => e.id));
   const blocks = [];
 
   if (focus === 'recovery') {
-    const items = [];
+    const items = [], budget = minutes * 60;
     for (let i = 0, t = 0; t < budget - 30 && i < 16; i++) {
       const ex = pick(FOCUS.recovery.patterns[i % 8], i % 2 ? 'cooldown' : 'warmup', ctx);
       if (!ex) continue;
@@ -321,37 +337,13 @@ function buildTemplate({ focus, minutes, goal, level, load, equipment, exercises
     return { focus, blocks };
   }
 
-  // Warm-up: 3 to 5 min, at least 5 before sessions of 30+ min (§1 "Warm-up") [27]
-  const warmSec = minutes <= 15 ? 180 : minutes < 30 ? 240 : 300;
-  // Cool-down: optional, skipped on short days (§1 "Cool-down") [3][27][36–39]
-  const coolSec = minutes <= 20 ? 0 : minutes < 40 ? 120 : 180;
-
-  const warm = [];
-  const warmPatterns = ['cardio', 'mobility', 'cardio', 'mobility', 'cardio', 'mobility', 'cardio', 'mobility'];
-  for (let i = 0, t = 0; t < warmSec - 20 && i < 8 && warm.length < 6; i++) {   // 4–6 moves
-    const ex = pick(warmPatterns[i], 'warmup', ctx);
-    if (!ex) continue;
-    const it = makeItem(ex, { ...opts, kind: 'warmup' });
-    warm.push(it);
-    t += workSeconds(it, ex) + it.rest;
-  }
-  // Cool-down holds come from the yoga poses (pigeon, happy baby, bridge, Katonah-style restoratives),
-  // falling back to plain stretches only if those are hidden or used up
-  const cool = [];
-  for (let i = 0, t = 0; t < coolSec - 20 && i < 6; i++) {
-    const ex = pickYoga('stretch', 'cooldown', ctx) || pick('stretch', 'cooldown', ctx);
-    if (!ex) break;
-    const it = makeItem(ex, { ...opts, kind: 'cooldown' });
-    cool.push(it);
-    t += workSeconds(it, ex) + it.rest;
-  }
-  sortFlow(cool, exMap);
-  const warmBlock = blockOf({ kind: 'warmup', name: 'Warm-Up', format: 'circuit', items: warm });
-  const coolBlock = blockOf({ kind: 'cooldown', name: 'Cool-Down (optional)', format: 'circuit', optional: true, items: cool });
+  const warmBlock = warmUpBlock(exMap), coolBlock = coolDownBlock(exMap);
+  for (const it of [...warmBlock.items, ...coolBlock.items]) ctx.session.add(it.exId);
+  const budget = sessionBudget(minutes, [warmBlock, coolBlock], exMap);
   const fixed = () => estimateSeconds({ type: 'workout', blocks: [warmBlock, coolBlock] }, exMap);
   const used = () => fixed() + estimateSeconds({ type: 'workout', blocks }, exMap);
 
-  if (focus === 'conditioning' && conditioningFromProtocol({ blocks, budget, used, level, equipment, allowed, exMap, slot, exercises })) {
+  if (focus === 'conditioning' && conditioningFromProtocol({ blocks, minutes, budget, used, level, equipment, allowed, exMap, slot, exercises })) {
     // proven protocol placed
   } else if (focus === 'conditioning' || focus === 'core' || (goal === 'conditioning' && focus === 'full')) {
     genericCircuits({ blocks, focus, budget, used, level, opts, pick, ctx, exMap });
@@ -368,18 +360,18 @@ function buildTemplate({ focus, minutes, goal, level, load, equipment, exercises
   }
 
   const standalone = blocks.some((b) => b.standalone);
-  const out = standalone ? blocks : [warmBlock, ...blocks, ...(cool.length ? [coolBlock] : [])];
+  const out = standalone ? blocks : [warmBlock, ...blocks, coolBlock];
   return { focus, blocks: out };
 }
 
 /** Conditioning days use proven protocols where they fit (§2) [44–56]. */
-function conditioningFromProtocol({ blocks, budget, used, level, equipment, allowed, exMap, slot, exercises }) {
+function conditioningFromProtocol({ blocks, minutes, budget, used, level, equipment, allowed, exMap, slot, exercises }) {
   const has = (ids) => ids.every((id) => allowed.has(id));
   const left = budget - used();
   const tpl = (id, args) => TEMPLATE[id].build({ level, exMap, ...args }).map((b) => blockOf(b));
 
   // 10–14 min: the 11-minute 5BX session replaces warm-up and cool-down (§1 "Short session") [54]
-  if (budget <= 14 * 60 && has(['jumping-jacks', 'high-knees', 'burpee', 'mountain-climber', 'jumping-lunge', 'reverse-lunge', 'jump-squat', 'bodyweight-squat'])) {
+  if (minutes <= 14 && has(['jumping-jacks', 'high-knees', 'burpee', 'mountain-climber', 'jumping-lunge', 'reverse-lunge', 'jump-squat', 'bodyweight-squat'])) {
     const bs = tpl('five-bx');
     bs.forEach((b) => { b.standalone = true; });
     blocks.push(...bs);
@@ -455,7 +447,7 @@ function pairedStrength({ blocks, focus, budget, used, opts, pick, ctx, exMap, l
     if (cost > left) {
       const perRound = cost / b.rounds;
       const fits = Math.floor(left / perRound);
-      if (fits < 1 || (fits < 2 && blocks.length >= 2)) { items.forEach((it) => ctx.session.delete(it.exId)); break; }
+      if ((fits < 1 && blocks.length) || (fits < 2 && blocks.length >= 2)) { items.forEach((it) => ctx.session.delete(it.exId)); break; }
       b.rounds = Math.max(1, fits);
     }
     blocks.push(b);
@@ -560,7 +552,7 @@ function realize(template, { w, wib, block, deload, minutes, exMap, equipment, l
   });
   const day = { type: 'workout', focus: template.focus, minutes, blocks, deload };
   // Keep inside the time budget
-  const budget = minutes * 60 * 1.1;
+  const budget = sessionBudget(minutes, blocks, exMap) * 1.1;
   let guard = 30;
   while (estimateSeconds(day, exMap) > budget && guard-- > 0) {
     const straight = blocks.find((b) => b.kind === 'main' && b.format === 'straight');
@@ -655,7 +647,7 @@ export function generatePlan(opts, exercises) {
     id: uid('p'),
     name: `${weeks}-Week ${GOALS[goal]?.label || ''} Plan`.replace('  ', ' '),
     createdAt: new Date().toISOString(),
-    startDate, weeks, goal, level, load, equipment: [...equipment], schedule: [...schedule], seed,
+    startDate, weeks, goal, level, load, equipment: [...equipment], schedule: [...schedule], seed, routineVersion: ROUTINE_VERSION,
     days,
   };
 }
@@ -718,7 +710,7 @@ function samePlan({ goal, level, load, weeks, startDate, equipment, schedule, se
     name: `${weeks}-Week Daily Full Body`,
     createdAt: new Date().toISOString(),
     startDate, weeks, goal, level, load, equipment: [...equipment], schedule: [...schedule], seed,
-    style: 'same', routine: r,
+    style: 'same', routine: r, routineVersion: ROUTINE_VERSION,
     days,
   };
 }
@@ -736,7 +728,7 @@ export function regenerateDay(plan, key, exercises, { minutes, focus } = {}) {
   return realize(t, { w: 0, wib: 0, block: 0, deload: false, minutes: m, exMap, equipment: plan.equipment, level: plan.level, load: plan.load || 'moderate' });
 }
 
-/** A proven workout (js/data/templates.js) as a full day, with the standard warm-up where the protocol has none. */
+/** A proven workout (js/data/templates.js) as a full day, with the fixed warm-up and cool-down where the protocol has none of its own. */
 export function templateDay(templateId, plan, exercises, { minutes } = {}) {
   const exMap = indexExercises(exercises);
   const tpl = TEMPLATE[templateId];
@@ -749,18 +741,9 @@ export function templateDay(templateId, plan, exercises, { minutes } = {}) {
   const main = tpl.build({ level, exMap, choose, rounds: tpl.progressRounds ? 1 : undefined, variant: Math.floor(Math.random() * 4) }).map((b) => blockOf(b));
   let blocks = main;
   if (!tpl.standalone) {
-    const warm = [];
-    const wctx = { session: new Set(), week: new Map(), equipUse: {} };
-    for (let i = 0, t = 0; t < 160 && i < 6; i++) {
-      const ex = pick(i % 2 ? 'mobility' : 'cardio', 'warmup', wctx);
-      if (!ex) continue;
-      const it = makeItem(ex, { ...opts, kind: 'warmup' });
-      warm.push(it);
-      t += workSeconds(it, ex) + it.rest;
-    }
-    blocks = [blockOf({ kind: 'warmup', name: 'Warm-Up', format: 'circuit', items: warm }), ...main];
+    blocks = [warmUpBlock(exMap), ...main, coolDownBlock(exMap)];
   }
-  const day = { type: 'workout', focus: templateId === 'minimal-strength' ? 'full' : 'conditioning', minutes: minutes || Math.ceil((tpl.roundSec + 200) / 60), blocks, deload: false, template: templateId };
+  const day = { type: 'workout', focus: templateId === 'minimal-strength' ? 'full' : 'conditioning', minutes: minutes || Math.ceil((tpl.roundSec + estimateSeconds({ type: 'workout', blocks: blocks.filter((b) => b.kind === 'warmup' || b.kind === 'cooldown') }, exMap)) / 60), blocks, deload: false, template: templateId };
   const effort = effortFor({ level, load: opts.load, deload: false, week: 4, focus: day.focus });
   day.effort = effort.text;
   day.effortShort = effort.short;

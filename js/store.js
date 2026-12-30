@@ -164,13 +164,13 @@ export function subscribe(fn) {
   return () => listeners.delete(fn);
 }
 
-/** Mutate state in place, stamp what changed, persist, and notify. */
-export function update(mutator, { silent = false } = {}) {
+/** Mutate state in place, stamp what changed, persist, and notify. `sameAge`: an automatic change, which must not make an old plan look newer than a synced one. */
+export function update(mutator, { silent = false, sameAge = false } = {}) {
   const planBefore = JSON.stringify(state.plan);
   const settingsBefore = JSON.stringify(state.settings);
   mutator(state);
   const now = Date.now();
-  if (JSON.stringify(state.plan) !== planBefore) state.meta.planAt = now;
+  if (!sameAge && JSON.stringify(state.plan) !== planBefore) state.meta.planAt = now;
   if (JSON.stringify(state.settings) !== settingsBefore) state.meta.settingsAt = now;
   persist();
   notifyLocal();

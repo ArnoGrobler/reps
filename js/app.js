@@ -2,7 +2,7 @@
 // global event delegation, theme, profiles, sync and the workout accessory.
 
 import { icon } from './icons.js';
-import { getState, update, isDone, subscribe, activeProfile, getRegistry, onBeforeSwitch, onAfterSwitch } from './store.js';
+import { getState, update, isDone, subscribe, loadSession, activeProfile, getRegistry, onBeforeSwitch, onAfterSwitch } from './store.js';
 import { refreshSheet, openSheet, closeSheet, toast } from './ui.js';
 import { renderToday } from './views/today.js';
 import { renderCalendar, actions as calendarActions } from './views/calendar.js';
@@ -19,7 +19,7 @@ import * as syncViews from './views/sync.js';
 import * as proven from './views/proven.js';
 import * as activity from './views/activity.js';
 import { startAutoSync, syncProfile } from './sync.js';
-import { yogaCooldowns } from './generator.js';
+import { useFixedRoutine, ROUTINE_VERSION } from './generator.js';
 import { allowedExercises } from './data.js';
 import { todayKey } from './dates.js';
 
@@ -281,20 +281,19 @@ function bind() {
 }
 
 subscribe((s) => {
+  keepRoutine();
   applyTheme(s);
   renderPage(false);
   refreshSheet();
   profiles.refreshProfiles();
 });
 
-/** One-time upgrade per profile: plans made before the yoga cool-downs get them on upcoming days. */
-function upgradeCooldowns() {
-  const s = getState();
-  if (!s.plan || (s.meta.cooldowns || 0) >= 2) return;
-  update((st) => {
-    yogaCooldowns(st.plan, allowedExercises(st.settings), { fromKey: todayKey(), isDone: (k) => isDone(k, st) });
-    st.meta.cooldowns = 2;
-  });
+/** Plans from before the fixed warm-up and cool-down (made here, synced in or restored) get them on upcoming days. */
+function keepRoutine() {
+  const plan = getState().plan;
+  if (!plan || plan.routineVersion === ROUTINE_VERSION) return;
+  const running = loadSession()?.key;   // a workout in progress stays as it is
+  update((st) => useFixedRoutine(st.plan, allowedExercises(st.settings), { fromKey: todayKey(), skip: (k) => k === running || isDone(k, st) }), { silent: true, sameAge: true });
 }
 
 // Switching profile: park the running workout under the old profile, then load the new one.
@@ -302,7 +301,7 @@ onBeforeSwitch(() => { player.suspendForSwitch(); closeSheet(true); });
 onAfterSwitch(() => {
   resetPlanUi();
   player.restoreSession();
-  upgradeCooldowns();
+  keepRoutine();
   renderAccessory();
   window.scrollTo(0, 0);
   syncProfile();
@@ -312,7 +311,7 @@ shell();
 bind();
 applyTheme(getState());
 player.restoreSession();
-upgradeCooldowns();
+keepRoutine();
 renderPage();
 renderAccessory();
 

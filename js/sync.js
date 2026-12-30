@@ -125,10 +125,12 @@ export function mergeStates(local, remote) {
       if (!log[k] || at(v) >= at(log[k])) log[k] = v;
     }
   }
-  const pick = (lt, rt, lv, rv) => (lt > rt ? lv : rt > lt ? rv : (lv ?? rv));
+  // The newest plan wins. On a tie, the one already moved to the current fixed routine, then the synced copy, so devices settle on one.
+  const age = (s, m) => [m.planAt || 0, s.plan ? 1 : 0, s.plan?.routineVersion || 0];
+  const [la, ra] = [age(local, lm), age(remote, rm)], i = la.findIndex((v, n) => v !== ra[n]);
   return {
     ...local,
-    plan: pick(lm.planAt || 0, rm.planAt || 0, local.plan, remote.plan),
+    plan: (i >= 0 && la[i] > ra[i] ? local.plan : remote.plan) ?? null,
     // Settings always exist locally (defaults), so on a tie the synced copy wins.
     settings: (lm.settingsAt || 0) > (rm.settingsAt || 0) ? local.settings : (remote.settings || local.settings),
     log,

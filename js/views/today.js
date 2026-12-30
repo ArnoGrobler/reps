@@ -1,4 +1,4 @@
-// Today tab: greeting, three figures, the week's minutes, the workout card, coming up.
+// Today tab: greeting, the workout to do next, three figures, the week's minutes, today (if it is done or a rest day), coming up.
 
 import { icon } from '../icons.js';
 import { esc } from '../ui.js';
@@ -25,11 +25,13 @@ export function renderToday(s) {
       </div>`,
     };
   }
+  const cards = dayCards(s, today);
   return {
     title: 'Today',
     body: `${greeting()}
+      ${cards.first}
       <div class="today-top">${stats(s, today)}${weekChart(s, today)}</div>
-      ${upNextCards(s, today)}
+      ${cards.today}
       ${comingUp(s, today)}`,
   };
 }
@@ -111,49 +113,44 @@ function workoutCard(s, key, day, { done = false } = {}) {
     </button>
     ${done ? `<span class="wk-go is-done">${icon('check', 'sm bold')} Done</span>`
       : `<button class="wk-go" data-action="start-workout" data-key="${key}">${icon('play', 'sm')} ${early ? 'Start early' : 'Start'}</button>`}
-    <div class="wk-foot">
-      <button data-action="toggle-done" data-key="${key}">${icon(done ? 'undo-2' : 'check', 'sm')} ${done ? 'Mark as Not Done' : 'Mark as Done'}</button>
-      <button data-action="open-day" data-key="${key}">${icon('list', 'sm')} Details</button>
-    </div>
   </article>`;
 }
 
-function upNextCards(s, today) {
+/** `first`: the workout to do next, for the top of the page. `today`: what today holds, if it is not that workout. */
+function dayCards(s, today) {
   const day = getDay(today, s);
   const done = isDone(today, s);
   const next = upNext(s, today);
   const prog = planProgress(s, today);
-  const out = [];
-  const section = (title, body) => out.push(`<section class="section">${planHead(title)}${body}</section>`);
+  const section = (title, body) => `<section class="section">${planHead(title)}${body}</section>`;
+  let first = '', now = '';
 
-  if (day?.type === 'workout') section(done ? 'Done today' : 'Today’s workout', workoutCard(s, today, day, { done }));
+  if (day?.type === 'workout' && !done) first = section('Today’s workout', workoutCard(s, today, day));
+  else if (day?.type === 'workout') now = section('Done today', workoutCard(s, today, day, { done }));
   else if (day?.type === 'activity') {
-    section(done ? 'Done today' : 'Today', `<button class="card pressable act-head" data-action="open-day" data-key="${today}">
+    now = section(done ? 'Done today' : 'Today', `<button class="card pressable act-head" data-action="open-day" data-key="${today}">
       <span class="act-badge lg">${icon(activityIcon(day))}</span>
       <span style="min-width:0"><span class="t-title2 truncate" style="display:block">${esc(day.title)}</span><span class="t-sub sec">${esc(activityMeta(day).join(' · '))}</span></span>
     </button>`);
   } else if (day?.type === 'rest') {
-    section('Today', `<div class="card hero">
+    now = section('Today', `<div class="card hero">
       <div class="act-head"><span class="act-badge lg">${icon('moon')}</span><div><div class="t-title2">Rest day</div><div class="t-sub sec">${esc(day.note || 'Recover and come back stronger.')}</div></div></div>
       ${done
         ? `<div class="done-banner">${icon('circle-check', 'bold')} Rest day complete <button class="btn btn-plain sm" data-action="toggle-done" data-key="${today}">Undo</button></div>`
         : `<button class="btn btn-tinted block" data-action="toggle-done" data-key="${today}">${icon('check', 'sm')} Mark Rest Day Complete</button>`}
     </div>`);
-  } else if (prog && !prog.started) {
-    const days = diffDays(today, prog.range.start);
-    out.push(`<p class="t-callout sec" style="margin:0 4px">${esc(s.plan.name)} starts in ${days} day${days === 1 ? '' : 's'}. Here is your first workout.</p>`);
   }
 
-  if (next && next.key !== today) section(`Up next · ${relativeLabel(next.key, today)}`, workoutCard(s, next.key, next.day));
+  if (next && next.key !== today) first += section(`Up next · ${relativeLabel(next.key, today)}`, workoutCard(s, next.key, next.day));
   else if (!next && prog?.started) {
-    out.push(`<div class="card hero" style="align-items:center;text-align:center">
+    first += `<div class="card hero" style="align-items:center;text-align:center">
       <div class="onboard-icon">${icon('trophy')}</div>
       <div class="t-title2">Plan complete</div>
       <p class="t-callout sec" style="margin:0">You finished ${prog.done} of ${prog.total} workouts. Ready for the next block?</p>
       <button class="btn btn-filled block" data-action="open-wizard">Create New Plan</button>
-    </div>`);
+    </div>`;
   }
-  return out.join('');
+  return { first, today: now };
 }
 
 function comingUp(s, today) {
