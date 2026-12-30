@@ -90,21 +90,30 @@ export function makeRig(J, BONES) {
     for (const s of ['L', 'R']) {
       const sg = s === 'L' ? 1 : -1, H = hands[s], h = pose[`hand${s}`] || {};
       const flip = (v) => [v[0] * sg, v[1], v[2]];                                    // poses are written for the left side
-      const world = (v) => (h.on === 'chest' ? rotate(chest.q, v) : v);
-      const origin = h.on === 'chest' ? add(chest.p, rotate(chest.q, [0, 0, 0])) : [0, 0, 0];
-      const F = unit(world(flip(h.fingers || [0, -1, 0]))), N = unit(world(flip(h.palm || [-1, 0, 0])));
-      const qh = aim(H.f, H.n, F, N), grip = add(origin, world(flip(h.at || [0.26, -0.55, 0.05])));
-      const wrist = sub(grip, rotate(qh, H.grip)), pole = world(flip(h.elbow || [0.35, -0.6, -0.8]));
+      // `at` is measured from the chest and leans with it; or from the shoulder, or the point between
+      // both shoulders, staying level (arms that hang or reach); or else from the floor
+      const world = (v) => (h.on === 'chest' ? rotate(chest.q, v) : v), joint = (k) => add(chest.p, rotate(chest.q, sub(J[k], J.chest)));
+      const origin = h.on === 'chest' ? chest.p : h.on === 'shoulder' ? joint(`arm${s}`) : h.on === 'shoulders' ? mul(add(joint('armL'), joint('armR')), 0.5) : [0, 0, 0];
+      // A `free` arm swings from the shoulder at a set length (`at` is its direction), and its hand carries on in line with the forearm
+      const free = h.on === 'free', far = (H.l1 + H.l2) * (h.straight ?? 0.985);
+      let F = unit(world(flip(h.fingers || [0, -1, 0]))); const N = unit(world(flip(h.palm || [-1, 0, 0])));
+      let qh = aim(H.f, H.n, F, N); const grip = add(origin, world(flip(h.at || [0.26, -0.55, 0.05])));
+      let wrist = sub(grip, rotate(qh, H.grip)); const pole = world(flip(h.elbow || [0.35, -0.6, -0.8]));
       // Shoulder blade: rides up and forward as the arm lifts and reaches
       let arm; let qc = chest.q;
-      for (let pass = 0; pass < 2; pass++) {
+      for (let pass = 0; pass < (h.wrist == null ? 2 : 6); pass++) {
         child(`clav${s}`, 'chest', qc);
         const sh = add(B[`clav${s}`].p, rotate(qc, sub(J[`arm${s}`], J[`clav${s}`])));
-        arm = bend(sh, wrist, H.l1, H.l2, pole); arm.from = sh;
+        arm = bend(sh, free ? add(sh, mul(unit(flip(h.at)), far)) : wrist, H.l1, H.l2, pole); arm.from = sh;
         const d = rotate(qInv(chest.q), unit(sub(arm.mid, sh))), lift = Math.max(0, d[1] + 0.35) * 24, reach = Math.max(-0.4, d[2]) * 12;
         qc = qMul(chest.q, qMul(turn([0, 1, 0], -reach * sg), turn([0, 0, 1], lift * sg)));
+        if (h.wrist != null) {   // `wrist`: the most it may bend (degrees); past that the hand follows the forearm, the grip stays put
+          const low = unit(sub(arm.end, arm.mid)), want = unit(world(flip(h.fingers || [0, -1, 0]))), side = unit(across(want, low)), a = Math.min(h.wrist * RAD, Math.acos(Math.min(1, Math.max(-1, dot(want, low)))));
+          F = add(mul(low, Math.cos(a)), mul(side, Math.sin(a))); qh = aim(H.f, H.n, F, N); wrist = sub(grip, rotate(qh, H.grip));
+        }
       }
       const up = sub(arm.mid, arm.from), low = sub(arm.end, arm.mid);
+      if (free) { F = unit(low); qh = aim(H.f, H.n, F, N); }
       const qa = aim(H.up, H.hinge, up, arm.hinge), qf = aim(H.low, H.hinge, low, arm.hinge);
       put(`arm${s}`, qa, arm.from); put(`fore${s}`, qf, arm.mid);
       // Turning the hand over twists the lower half of the forearm half as much
@@ -112,7 +121,7 @@ export function makeRig(J, BONES) {
       const wrapped = Math.abs(half) > Math.PI / 2 ? half - Math.sign(half) * Math.PI : half;
       child(`twist${s}`, `fore${s}`, qMul(qf, [ax[0] * Math.sin(wrapped / 2), ax[1] * Math.sin(wrapped / 2), ax[2] * Math.sin(wrapped / 2), Math.cos(wrapped / 2)]));
       put(`hand${s}`, qh, arm.end);
-      held[s] = { p: add(arm.end, rotate(qh, H.grip)), q: qh };
+      held[s] = { p: add(arm.end, rotate(qh, H.grip)), q: qh, f: F, n: N };
       const c = h.curl ?? 0.35, bendAxis = unit(cross(H.f, H.n));
       for (let i = 1; i <= 5; i++) {
         for (let j = 1; j <= 3; j++) {
@@ -169,16 +178,18 @@ export function flow(frames) {
 /**
  * Movement recorded from a person (js/motions.js) → phase → pose. `hold` is what the exercise adds:
  * hands, feet and where he stands. The recorded reps take turns, so 0.5 and 1.5 differ a little.
+ *   arms    instead of fixed hands: how low he is (0 standing, 1 at the bottom) → { handL, handR }
+ *   shape   share of the recorded { depth, lean, back } this exercise uses (back: how far the hips sit back)
  */
 export function recorded({ reps }, hold) {
   const n = reps[0].length, r = reps.length, sample = (i) => { const k = ((i % (n * r)) + n * r) % (n * r); return reps[Math.floor(k / n)][k % n]; };
-  const { stand = [0, 0, 0], feet, ...hands } = hold;
+  const { stand = [0, 0, 0], feet, arms, shape = {}, ...hands } = hold, { depth = 1, lean = 1, back = 1 } = shape, lowest = -Math.min(...reps.flat().map((s) => s[1]));
   const foot = (knee) => ({ ...feet, knee: [Math.sin((feet.out + knee) * RAD), 0, Math.cos((feet.out + knee) * RAD)] });
   return (phase) => {
     const f = phase * n, i = Math.floor(f), t = f - i, [a, b, c, d] = [sample(i - 1), sample(i), sample(i + 1), sample(i + 2)];
     const v = b.map((_, k) => b[k] + 0.5 * t * (c[k] - a[k] + t * (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k] + t * (3 * (b[k] - c[k]) + d[k] - a[k]))));   // smooth between samples
-    const deg = (at) => [v[at] / 10, v[at + 1] / 10, v[at + 2] / 10];
-    return { ...hands, stands: true, hips: { at: [stand[0] + v[0] / 1000, stand[1] + v[1] / 1000, stand[2] + v[2] / 1000], turn: deg(3) }, back: deg(6), head: deg(9), footL: foot(v[12] / 10), footR: foot(v[13] / 10) };
+    const deg = (at, k = 1) => [v[at] / 10 * k, v[at + 1] / 10, v[at + 2] / 10], low = Math.min(1, Math.max(0, -v[1] / lowest));
+    return { ...hands, ...arms?.(low), stands: true, hips: { at: [stand[0] + v[0] / 1000, stand[1] + v[1] / 1000 * depth, stand[2] + v[2] / 1000 * back], turn: deg(3, lean) }, back: deg(6, lean), head: deg(9, lean), footL: foot(v[12] / 10), footR: foot(v[13] / 10) };
   };
 }
 

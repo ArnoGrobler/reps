@@ -169,6 +169,12 @@ def colour(spill):
 raster(paint, 0, colour(False)); raster(paint, 5, colour(True)); skin = np.clip(result, 0, 255)
 print('repainted', int(cloth.sum()), 'points in skin tone', base.round())
 
+# ---------- Softer knees: the bend spreads over more skin, so the outside does not fold through itself ----------
+for s_ in 'LR':
+    near = 1 - smooth(0.075, 0.14, np.linalg.norm(P - JOINT[f'shin{s_}'], axis=1))
+    for _ in range(45): W = W + (mean(W) - W) * (0.8 * near)[:, None]
+W /= np.maximum(W.sum(1, keepdims=True), 1e-9)
+
 # ---------- One Catmull-Clark step: smoother outlines, finer borders for the muscle colours ----------
 start = np.concatenate([[0], np.cumsum(size)[:-1]]); face = np.repeat(np.arange(len(size)), size); pos = np.arange(len(corner)) - start[face]
 nxt = start[face] + (pos + 1) % size[face]; prv = start[face] + (pos - 1) % size[face]; n, f = len(P), len(size)

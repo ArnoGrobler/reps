@@ -72,7 +72,7 @@ void main() {
   vec3 n = normalize(wn), col; float gloss = 24.0, shine = 0.13, open = 1.0 - clamp(cr, 0.0, 1.0) * 0.30, lay = 0.0;
   if (kind == 0u) {
     col = texture(skin, tx).rgb; col = pow(col, vec3(2.2));
-    float skinny = smoothstep(0.03, 0.10, col.r);          // hair and briefs are nearly black
+    float skinny = smoothstep(0.03, 0.10, col.r);          // hair is nearly black
     shine *= mix(0.25, 1.0, skinny); lay = mix(0.30, 0.74, skinny);
   } else { col = pow(texture(iris, tx).rgb, vec3(2.2)) * 0.6; shine = 0.5; gloss = 120.0; }
   float y = smoothstep(0.22, 0.78, wk.y), r = smoothstep(0.22, 0.78, wk.x), tone = clamp(dot(col, vec3(0.3, 0.6, 0.1)) * 3.4, 0.35, 1.25);
@@ -141,9 +141,53 @@ function kettlebell() {
   return join(tube(path, (t) => 0.0158 + 0.005 * Math.abs(t * 2 - 1) ** 6), ball(0.094, -0.082, [0, -0.142, 0]));
 }
 
+/** Hexagonal dumbbell, handle along x, its middle at the origin. */
+function dumbbellHeads() {
+  const P = [], N = [], I = [], rings = [[0.062, 0.030], [0.062, 0.046], [0.070, 0.054], [0.122, 0.054], [0.130, 0.046], [0.130, 0]];
+  for (const side of [1, -1]) for (let k = 0; k < 6; k++) for (let i = 0; i < rings.length - 1; i++) {   // flat faces, each with its own corners
+    const at = ([x, r], j) => { const a = (j + 0.5) * Math.PI / 3; return [x * side, Math.cos(a) * r, Math.sin(a) * r]; };
+    const q = [at(rings[i], k), at(rings[i + 1], k), at(rings[i + 1], k + 1), at(rings[i], k + 1)]; let n = unit(cross(sub(q[1], q[3]), sub(q[2], q[0])));
+    const out = sub(mul(add(q[0], q[2]), 0.5), [0.096 * side, 0, 0]); if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) n = mul(n, -1);
+    const o = P.length / 3; for (const p of q) { P.push(...p); N.push(...n); } I.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  }
+  return { P, N, I };
+}
+const SHAPES = {
+  kettlebell: { build: kettlebell, color: [0.035, 0.038, 0.045], finish: [34, 0.32] },
+  heads: { build: dumbbellHeads, color: [0.035, 0.038, 0.045], finish: [26, 0.22] },
+  bar: { build: () => tube([[-0.066, 0, 0], [-0.03, 0, 0], [0, 0, 0], [0.03, 0, 0], [0.066, 0, 0]], (t) => 0.0145 + 0.0025 * Math.cos((t * 2 - 1) * Math.PI / 2)), color: [0.32, 0.33, 0.35], finish: [60, 0.6] },
+  band: { build: () => tube([[0, 0, 0], [0, 0.5, 0], [0, 1, 0]], 1, 10), color: [0.42, 0.62, 0.05], finish: [20, 0.10] },   // stretched from point to point
+  grip: { build: () => tube([[0, 0, 0], [0, 0.002, 0], [0, 0.5, 0], [0, 0.998, 0], [0, 1, 0]], (t) => (t < 0.1 || t > 0.9 ? 0.02 : 1), 12), color: [0.03, 0.033, 0.04], finish: [26, 0.2] },
+};
+const both = (f) => [f('L'), f('R')].flat(), middle = (a, b) => mul(add(a, b), 0.5);
+const frame = (x, y) => { const X = unit(x), Z = unit(cross(X, y)), Y = cross(Z, X); return (p) => new Float32Array([...X, 0, ...Y, 0, ...Z, 0, ...p, 1]); };   // x and roughly y → matrix at p
+const dumbbell = (m) => [{ shape: 'heads', m }, { shape: 'bar', m }];
+const across = (held, s) => { const { f, n } = held[s]; return cross(f, n); };                       // the line a bar takes through the fist
+const cord = (a, b, r = 0.0065) => { const d = sub(b, a), y = unit(d), x = unit(cross(y, Math.abs(y[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0])), z = cross(x, y); return { shape: 'band', m: new Float32Array([...mul(x, r), 0, ...d, 0, ...mul(z, r), 0, ...a, 1]) }; };
+
+/** The band from foot to hand, pulled tight around the outside of the leg. */
+function bandSide(s, { held, bones }) {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sg = s === 'L' ? 1 : -1, n = 16, hand = held[s].p, foot = underfoot(s, bones);
+  const limbs = [[bones[`fore${s}`].p, bones[`hand${s}`].p, 0.058, 0.046], [bones[`thigh${s}`].p, bones[`shin${s}`].p, 0.112, 0.074], [bones[`shin${s}`].p, bones[`foot${s}`].p, 0.072, 0.052]];   // from, to, and how thick at each end
+  const P = Array.from({ length: n + 1 }, (_, i) => { const t = i / n, p = add(foot, mul(sub(hand, foot), t)); p[0] += sg * 0.34 * Math.sin(Math.PI * t); return p; });   // start wide, then tighten
+  for (let pass = 0; pass < 140; pass++) for (let i = 1; i < n; i++) {
+    let p = mul(add(P[i - 1], P[i + 1]), 0.5);
+    for (const [a, b, r0, r1] of limbs) { const v = sub(b, a), t = Math.min(1, Math.max(0, dot(sub(p, a), v) / dot(v, v))), d = sub(p, add(a, mul(v, t))), l = Math.hypot(...d), r = r0 + (r1 - r0) * t; if (l < r) p = add(p, mul(d, (r - l) / (l || 1))); }
+    P[i] = p;
+  }
+  return P.slice(1).map((p, i) => cord(P[i], p));
+}
+const underfoot = (s, bones) => { const f = bones[`foot${s}`]; return add(f.p, rotate(f.q, [0.045 * (s === 'L' ? 1 : -1), 0.012 - f.p[1], 0.05])); };
+
+/** What he holds: solved pose → the shapes to draw and where. */
 const GEAR = {
-  // Held by the horns: upright between the two hands
-  goblet: { build: kettlebell, color: [0.035, 0.038, 0.045], finish: [34, 0.32], at: ({ held, bones }) => place(bones.chest.q, add(mul(add(held.L.p, held.R.p), 0.5), rotate(bones.chest.q, [0, 0.012, 0]))) },
+  goblet: ({ held, bones }) => [{ shape: 'kettlebell', m: place(bones.chest.q, add(middle(held.L.p, held.R.p), rotate(bones.chest.q, [0, 0.012, 0]))) }],   // by the horns
+  hanging: ({ held }) => [{ shape: 'kettlebell', m: frame(sub(held.L.p, held.R.p), [0, 1, 0])(middle(held.L.p, held.R.p)) }],                               // both hands on the handle
+  rack: ({ held }) => { const { f, n, p } = held.L, bell = unit(add(mul(n, -0.86), mul(f, -0.51))); return [{ shape: 'kettlebell', m: frame(across(held, 'L'), mul(bell, -1))(p) }]; },   // on the outside of the left forearm
+  upright: ({ held, bones }) => dumbbell(frame(rotate(bones.chest.q, [0, 1, 0]), rotate(bones.chest.q, [0, 0, 1]))(add(middle(held.L.p, held.R.p), rotate(bones.chest.q, [0, -0.052, 0])))),   // one dumbbell on end, hands under the top
+  pair: ({ held }) => both((s) => dumbbell(frame(across(held, s), held[s].f)(held[s].p))),
+  band: (solved) => [...both((s) => bandSide(s, solved)), cord(underfoot('L', solved.bones), underfoot('R', solved.bones)),
+    ...both((s) => { const a = mul(across(solved.held, s), 0.056); return [{ ...cord(sub(solved.held[s].p, a), add(solved.held[s].p, a), 0.0145), shape: 'grip' }]; })],
 };
 
 /* ---------- Renderer ---------- */
@@ -220,7 +264,7 @@ export async function createFigure(canvas) {
       const { q, p } = solved.bones[b], x = rotate(q, [1, 0, 0]), y = rotate(q, [0, 1, 0]), z = rotate(q, [0, 0, 1]), t = sub(p, rotate(q, J[b]));
       for (let r = 0; r < 3; r++) boneData.set([x[r], y[r], z[r], t[r]], i * 12 + r * 4);
     });
-    const g = move.gear && GEAR[move.gear]; const gm = g && (gearMesh[move.gear] ||= mesh(g.build())), M = g && g.at(solved);
+    const gearNow = move.gear ? GEAR[move.gear](solved).map(({ shape, m }) => ({ ...SHAPES[shape], M: m, mesh: gearMesh[shape] ||= mesh(SHAPES[shape].build()) })) : [];
 
     const c = { ...move.view, ...view };
     if (view.fit) {   // far enough back that he fits, with his middle on the middle of that space
@@ -231,6 +275,10 @@ export async function createFigure(canvas) {
     const th = (move.view.turn + (view.turn || 0)) * Math.PI / 180, el = (c.up || 0) * Math.PI / 180, far = c.far;
     const aim = [0, c.aim, c.z || 0], eye = add(aim, [-Math.sin(th) * Math.cos(el) * far, Math.sin(el) * far, Math.cos(th) * Math.cos(el) * far]);
     const P = lens(c.fov || 27, W / H, Math.max(0.3, far - 3), far + 9); P[8] = c.shiftX || 0; P[9] = c.shiftY || 0;
+    if (view.fit && view.zoom) {   // closer in or further out from the middle of his space, then moved by `pan` (both in screen halves)
+      const k = view.zoom, mid = [view.fit.left + view.fit.right - 1, 1 - view.fit.top - view.fit.bottom];
+      P[0] *= k; P[5] *= k; for (const i of [0, 1]) P[8 + i] = k * P[8 + i] - mid[i] * (1 - k) - view.pan[i];
+    }
     const lamp = (v) => [v[0] * Math.cos(th) - v[2] * Math.sin(th), v[1], v[0] * Math.sin(th) + v[2] * Math.cos(th)], key = lamp([-0.62, 0.78, 0.36]);
     const VP = mat(P, lookAt(eye, aim)), L = mat(box(1.35, 1.35, 0.1, 6), lookAt(add(aim, mul(unit(key), 3)), aim));
 
@@ -238,7 +286,8 @@ export async function createFigure(canvas) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(bodyDepth.p); gl.uniform4fv(bodyDepth.u.B, boneData); gl.uniform3fv(bodyDepth.u.lo, model.lo); gl.uniform3fv(bodyDepth.u.span, span); gl.uniformMatrix4fv(bodyDepth.u.VP, false, L);
     gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, model.triangles * 3, gl.UNSIGNED_INT, 0);
-    if (gm) { gl.useProgram(gearDepth.p); gl.uniformMatrix4fv(gearDepth.u.VP, false, L); gl.uniformMatrix4fv(gearDepth.u.M, false, M); gl.bindVertexArray(gm.v); gl.drawElements(gl.TRIANGLES, gm.n, gl.UNSIGNED_SHORT, 0); }
+    if (gearNow.length) { gl.useProgram(gearDepth.p); gl.uniformMatrix4fv(gearDepth.u.VP, false, L); }
+    for (const { M, mesh: { v, n } } of gearNow) { gl.uniformMatrix4fv(gearDepth.u.M, false, M); gl.bindVertexArray(v); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0); }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     for (const [i, t] of [[1, skinTex], [2, eyeTex], [0, shadowTex]]) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }
@@ -246,7 +295,8 @@ export async function createFigure(canvas) {
     const id = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); use(floor); gl.uniformMatrix4fv(floor.u.M, false, id); gl.uniform3fv(floor.u.near, solved.bones.pelvis.p); gl.bindVertexArray(ground.v); gl.drawElements(gl.TRIANGLES, ground.n, gl.UNSIGNED_SHORT, 0); gl.disable(gl.BLEND);
     use(body); gl.uniform4fv(body.u.B, boneData); gl.uniform3fv(body.u.lo, model.lo); gl.uniform3fv(body.u.span, span); gl.uniform1f(body.u.glow, view.glow || 0); gl.uniform1i(body.u.skin, 1); gl.uniform1i(body.u.iris, 2); gl.bindVertexArray(vao); gl.drawElements(gl.TRIANGLES, model.triangles * 3, gl.UNSIGNED_INT, 0);
-    if (gm) { use(gear); gl.uniformMatrix4fv(gear.u.M, false, M); gl.uniform3fv(gear.u.color, g.color); gl.uniform2fv(gear.u.finish, g.finish); gl.bindVertexArray(gm.v); gl.drawElements(gl.TRIANGLES, gm.n, gl.UNSIGNED_SHORT, 0); }
+    if (gearNow.length) use(gear);
+    for (const { M, color, finish, mesh: { v, n } } of gearNow) { gl.uniformMatrix4fv(gear.u.M, false, M); gl.uniform3fv(gear.u.color, color); gl.uniform2fv(gear.u.finish, finish); gl.bindVertexArray(v); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0); }
   }
 
   return { setMove, paintMuscles, draw, destroy: () => gl.getExtension('WEBGL_lose_context')?.loseContext() };
