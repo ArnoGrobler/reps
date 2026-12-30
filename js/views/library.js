@@ -4,7 +4,7 @@
 
 import { icon } from '../icons.js';
 import { esc, openSheet, pushSheet, popSheet, closeSheet, sheetIsOpen, alertDialog, toast } from '../ui.js';
-import { EXERCISES, EQUIPMENT, EX, EQ, EQUIP_ICON, EQUIP_COLOR, PATTERNS, PATTERN_ORDER, titleCase, mainEquip, youtubeSearchUrl, canEmbedVideo, allowedExercises } from '../data.js';
+import { EXERCISES, EQUIPMENT, EX, EQ, EQUIP_ICON, PATTERNS, PATTERN_ORDER, titleCase, mainEquip, youtubeSearchUrl, canEmbedVideo, allowedExercises } from '../data.js';
 import { LEVELS, alternatives, canDo, upcomingUses, replaceInPlan } from '../generator.js';
 import { getState, update, isDone } from '../store.js';
 import { todayKey } from '../dates.js';
@@ -54,7 +54,7 @@ function equipmentGuide(s) {
   if (ui.equip !== 'all') {
     const q = EQ[ui.equip];
     return q ? `<div class="card equip-card-wide">
-      <div class="equip-badge" style="background:${EQUIP_COLOR[q.id]}">${icon(EQUIP_ICON[q.id])}</div>
+      <div class="equip-badge">${icon(EQUIP_ICON[q.id])}</div>
       <div style="min-width:0"><div class="t-headline">${esc(q.name)}</div><p class="t-sub sec" style="margin:2px 0 0">${esc(q.description)}</p>
       <button class="btn btn-plain sm" style="padding:0;margin-top:6px" data-action="open-equipment" data-equip="${q.id}">Buying &amp; usage tips</button></div>
     </div>` : '';
@@ -64,7 +64,7 @@ function equipmentGuide(s) {
     <div class="section-head"><div class="section-title">Equipment Guide</div></div>
     <div class="chips scroll equip-scroll">
       ${EQUIPMENT.map((q) => `<button class="equip-card" data-action="open-equipment" data-equip="${q.id}">
-        <div class="equip-badge" style="background:${EQUIP_COLOR[q.id]}">${icon(EQUIP_ICON[q.id])}</div>
+        <div class="equip-badge">${icon(EQUIP_ICON[q.id])}</div>
         <div class="t-headline">${esc(q.name)}</div>
         <div class="t-foot sec">${EXERCISES.filter((e) => e.equipment.includes(q.id)).length} exercises${mine.has(q.id) ? ' · In your plan' : ''}</div>
       </button>`).join('')}
@@ -82,7 +82,7 @@ function swipeRow(e, hidden) {
 export function exerciseRow(e, hidden = false, cls = '') {
   const eq = mainEquip(e);
   return `<button class="row has-icon ${cls}" data-action="open-exercise" data-ex="${e.id}">
-    <div class="row-icon" style="background:${EQUIP_COLOR[eq]}">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
+    <div class="row-icon">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
     <div class="grow"><div class="title truncate">${esc(e.name)}</div><div class="subtitle truncate">${esc(e.muscles.map(titleCase).join(', '))} · ${esc(LEVELS[e.level])}</div></div>
     ${hidden ? `<span class="tag">${icon('eye-off')}Hidden</span>` : e.video ? `<span class="ter">${icon('circle-play', 'sm')}</span>` : ''}
     ${icon('chevron-right', 'chev')}
@@ -149,7 +149,7 @@ export function exerciseView(exId, { extraTop = '' } = {}) {
         <p class="t-body" style="margin:0">${esc(ex.description)}</p>
         <section class="section">
           <div class="section-head"><div class="section-title">How To</div></div>
-          <ol class="list steps">${ex.steps.map((st, i) => `<li class="row"><span class="step-n rounded">${i + 1}</span><span class="grow">${esc(st)}</span></li>`).join('')}</ol>
+          <ol class="list steps">${ex.steps.map((st, i) => `<li class="row"><span class="step-n fig">${i + 1}</span><span class="grow">${esc(st)}</span></li>`).join('')}</ol>
         </section>
         <section class="section">
           <div class="section-head"><div class="section-title">Coaching Cues</div></div>
@@ -175,7 +175,7 @@ function equipmentView(id) {
     subtitle: `${list.length} exercises`,
     render: () => `
       <div class="card equip-card-wide">
-        <div class="equip-badge lg" style="background:${EQUIP_COLOR[id]}">${icon(EQUIP_ICON[id])}</div>
+        <div class="equip-badge lg">${icon(EQUIP_ICON[id])}</div>
         <div style="min-width:0"><div class="t-title3">${esc(q.name)}</div><div class="t-sub sec">${esc(q.short || '')}</div></div>
       </div>
       <p class="t-body" style="margin:0">${esc(q.description)}</p>
@@ -277,7 +277,7 @@ function replacementView(exId, n) {
       const best = alternatives(ex, pool, equipment).slice(0, 12);
       const rest = pool.filter((e) => canDo(e, equipment) && !best.includes(e));
       const row = (e) => `<button class="row has-icon" data-action="lib-replace-with" data-old="${exId}" data-ex="${e.id}">
-        <div class="row-icon" style="background:${EQUIP_COLOR[mainEquip(e)]}">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
+        <div class="row-icon">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
         <div class="grow"><div class="title truncate">${esc(e.name)}</div><div class="subtitle truncate">${esc(PATTERNS[e.pattern])} · ${esc(e.muscles.map(titleCase).join(', '))}</div></div>
       </button>`;
       return `<p class="t-callout sec" style="margin:0">The replacement goes into the ${n} upcoming workout${n === 1 ? '' : 's'} that use ${esc(ex.name)}, keeping their sets, reps and rest. Completed days stay as they were.</p>

@@ -2,13 +2,14 @@
 
 import { icon } from '../icons.js';
 import { esc, openSheet, pushSheet, closeSheet, showMenu, alertDialog, toast } from '../ui.js';
-import { EX, allowedExercises, EQUIP_ICON, EQUIP_COLOR, mainEquip, rxText, sideText } from '../data.js';
+import { EX, allowedExercises, EQUIP_ICON, mainEquip, rxText, sideText } from '../data.js';
 import { todayKey, fmtWeekday, fmtMonthDay, relativeLabel, fmtMinutes, dow } from '../dates.js';
 import { getState, update, getDay, isDone, dayStatus, weekIndexOf } from '../store.js';
 import { countExercises, estimateSeconds, regenerateDay, FOCUS } from '../generator.js';
 import { dayEditorView } from './editor.js';
 import { templatePickerView, evidenceTag } from './proven.js';
 import { TEMPLATE } from '../data/templates.js';
+import { workoutPhoto } from '../photos.js';
 import { activityDayHtml, openActivityPicker, removeActivity } from './activity.js';
 
 export function blockFormat(b) {
@@ -40,7 +41,7 @@ export function blockList(b, { action = 'open-exercise', key = '' } = {}) {
         const ex = EX[it.exId];
         const eq = mainEquip(ex);
         return `<button class="row has-icon" data-action="${action}" data-ex="${it.exId}" data-key="${key}" data-block="${b.id}" data-item="${it.id}">
-          <div class="row-icon" style="background:${EQUIP_COLOR[eq]}">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
+          <div class="row-icon">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
           <div class="grow"><div class="title truncate">${esc(ex?.name || it.exId)}</div><div class="subtitle truncate">${esc(itemRx(it, b))}</div></div>
           ${icon('chevron-right', 'chev')}
         </button>`;
@@ -84,7 +85,8 @@ export function dayView(key) {
         : st === 'missed' ? `<span class="tag">${icon('circle-dashed')}Missed</span>`
         : `<span class="tag accent">${icon('calendar')}Planned</span>`;
       return `
-        <div class="card hero" style="gap:12px">
+        <div class="card hero day-hero" style="gap:12px">
+          <div class="wk-photo is-short" aria-hidden="true"><i style="${workoutPhoto(day, key)}"></i></div>
           <div class="chips">${statusTag}<span class="tag">Week ${weekIndexOf(key, s) + 1}</span>${day.deload ? `<span class="tag">${icon('leaf')}Deload</span>` : ''}</div>
           <div class="t-title2">${esc(day.title)}</div>
           <div class="hero-meta">

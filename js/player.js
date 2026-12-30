@@ -654,7 +654,7 @@ function runView(phase) {
           <circle cx="${size / 2}" cy="${size / 2}" r="${r}" class="pl-ring-val" data-pl-ring data-c="${c.toFixed(2)}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="0"/>
         </svg>
         <div class="pl-ring-center">
-          <div class="pl-big rounded num" data-pl-big>0</div>
+          <div class="pl-big fig num" data-pl-big>0</div>
           <div class="pl-small" data-pl-small></div>
           <div class="pl-side" data-pl-side></div>
         </div>
@@ -849,8 +849,8 @@ function pacedView(st) {
       <div class="pl-stage">
       <div class="pl-target">
         ${timerOn
-          ? `<div class="pl-big rounded num" data-pl-big>0</div><div class="pl-small" data-pl-small>seconds left</div>`
-          : `<div class="pl-big rounded num">${st.mode === 'time' ? st.duration : st.reps}</div>
+          ? `<div class="pl-big fig num" data-pl-big>0</div><div class="pl-small" data-pl-small>seconds left</div>`
+          : `<div class="pl-big fig num">${st.mode === 'time' ? st.duration : st.reps}</div>
              <div class="pl-small">${st.mode === 'time' ? 'seconds' : 'reps'}${st.perSide ? (st.alternating ? ' each side · alternating' : ' each side · left first') : ''}</div>`}
       </div>
       </div>
@@ -872,13 +872,13 @@ function doneView() {
       <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="pl-done-ring"/></svg>
       <span>${icon('check', 'xl bold')}</span>
     </div>
-    <div class="eyebrow" style="color:var(--green)">Workout Complete</div>
+    <div class="eyebrow done-ink">Workout Complete</div>
     <h1 class="pl-title balance">${esc(S.title)}</h1>
     <div class="pl-stats">
-      <div><b class="rounded num">${fmtDuration(sm.durationSec || 0)}</b><span>Time</span></div>
-      <div><b class="rounded num">${sm.exercises || 0}</b><span>Exercises</span></div>
-      <div><b class="rounded num">${sm.sets || 0}</b><span>Sets</span></div>
-      <div><b class="rounded num">${sm.reps || 0}</b><span>Reps</span></div>
+      <div><b class="fig num">${fmtDuration(sm.durationSec || 0)}</b><span>Time</span></div>
+      <div><b class="fig num">${sm.exercises || 0}</b><span>Exercises</span></div>
+      <div><b class="fig num">${sm.sets || 0}</b><span>Sets</span></div>
+      <div><b class="fig num">${sm.reps || 0}</b><span>Reps</span></div>
     </div>
     <p class="t-callout sec" style="text-align:center;margin:0">${esc(relativeLabel(S.key))} is checked off on your calendar.</p>
     <button class="btn btn-filled lg block" data-action="pl-done" style="max-width:420px">Done</button>

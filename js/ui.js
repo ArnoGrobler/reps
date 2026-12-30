@@ -28,16 +28,6 @@ export function stepperHtml(id, { canDec = true, canInc = true, label = '' } = {
   </div>`;
 }
 
-export function ringSvg(pct, { size = 76, stroke = 9, color = 'var(--accent)', track = true } = {}) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const off = c * (1 - Math.max(0, Math.min(1, pct)));
-  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-    ${track ? `<circle class="track" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}"/>` : ''}
-    <circle class="val" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}" stroke="${color}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}"/>
-  </svg>`;
-}
-
 /* ---------- Sheets ---------- */
 
 let sheet = null; // { root, el, stack, detent, onClose }
@@ -58,7 +48,7 @@ export function openSheet(view, { detent = 'medium', onClose } = {}) {
       <div class="sheet-body"></div>
     </section>`;
   layer().appendChild(root);
-  sheet = { root, el: root.querySelector('.sheet'), stack: [view], detent, onClose };
+  sheet = { root, el: root.querySelector('.sheet'), stack: [view], scrolls: [], detent, onClose };
   renderSheet();
   bindSheetGestures(sheet);
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('is-open')));
@@ -67,14 +57,15 @@ export function openSheet(view, { detent = 'medium', onClose } = {}) {
 
 export function pushSheet(view) {
   if (!sheet) return openSheet(view, { detent: 'large' });
+  sheet.scrolls.push(sheet.el.querySelector('.sheet-body').scrollTop);   // where to return to on Back
   sheet.stack.push(view);
   setDetent('large');
-  renderSheet(true);
+  renderSheet(0);
 }
 
 export function popSheet() {
   if (!sheet) return;
-  if (sheet.stack.length > 1) { sheet.stack.pop(); renderSheet(true); }
+  if (sheet.stack.length > 1) { sheet.stack.pop(); renderSheet(sheet.scrolls.pop() || 0); }
   else closeSheet();
 }
 
@@ -99,10 +90,11 @@ export function setDetent(d) {
 
 /** Re-render the visible sheet view (after state changes). Keeps scroll position. */
 export function refreshSheet() {
-  if (sheet) renderSheet(false);
+  if (sheet) renderSheet();
 }
 
-function renderSheet(resetScroll = false) {
+/** scrollTo: a position to scroll to; left out, the current one is kept. */
+function renderSheet(scrollTo = null) {
   const view = sheet.stack[sheet.stack.length - 1];
   const tb = sheet.el.querySelector('.sheet-toolbar');
   const body = sheet.el.querySelector('.sheet-body');
@@ -116,7 +108,7 @@ function renderSheet(resetScroll = false) {
     ${trailing}`;
   const top = body.scrollTop;
   body.innerHTML = view.render();
-  body.scrollTop = resetScroll ? 0 : top;
+  body.scrollTop = scrollTo ?? top;
   view.mount?.(body);
 }
 

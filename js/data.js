@@ -1,7 +1,7 @@
 // Exercise library access and display helpers.
 
 /** Shown in the account sheet so it's easy to tell which version a device runs. */
-export const VERSION = '2026.11.03.1';
+export const VERSION = '2026.12.30.1';
 
 import { EXERCISES, EQUIPMENT } from './data/exercises.js';
 import { perSideAmount } from './generator.js';
@@ -19,16 +19,6 @@ export const EQUIP_ICON = {
   jump_rope: 'spline',
   sliders: 'disc-3',
   ab_wheel: 'life-buoy',
-};
-
-export const EQUIP_COLOR = {
-  bodyweight: 'var(--blue)',
-  kettlebell: 'var(--orange)',
-  dumbbells: 'var(--indigo)',
-  bands: 'var(--green)',
-  jump_rope: 'var(--pink)',
-  sliders: 'var(--teal)',
-  ab_wheel: 'var(--purple)',
 };
 
 export const PATTERNS = {

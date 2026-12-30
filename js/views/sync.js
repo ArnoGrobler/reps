@@ -47,20 +47,20 @@ export function syncSectionHtml(pid) {
   if (!p.sync?.gistId) {
     return `<section class="section"><div class="section-head"><div class="section-title">Sync</div></div>
       <div class="list">
-        <button class="row has-icon" data-action="sync-connect"><div class="row-icon" style="background:var(--gray)">${icon('cloud')}</div>
+        <button class="row has-icon" data-action="sync-connect"><div class="row-icon">${icon('cloud')}</div>
           <div class="grow"><div class="title">Sync with GitHub</div><div class="subtitle">Keep ${esc(p.name)}’s plan the same on every device</div></div>${icon('chevron-right', 'chev')}</button>
       </div>
       <p class="footnote">Saves this profile to a secret gist on a GitHub account. Free, and nothing else is shared.</p></section>`;
   }
   return `<section class="section"><div class="section-head"><div class="section-title">Sync</div></div>
     <div class="list">
-      <div class="row has-icon"><div class="row-icon" style="background:var(--green)">${icon('cloud')}</div>
+      <div class="row has-icon"><div class="row-icon">${icon('cloud')}</div>
         <div class="grow"><div class="title">GitHub · @${esc(p.sync.login || 'account')}</div><div class="subtitle sync-line" data-sync-status="${pid}">${esc(statusText(pid))}</div></div></div>
-      <button class="row has-icon" data-action="sync-now"><div class="row-icon" style="background:var(--blue)">${icon('refresh-cw')}</div><div class="grow title">Sync Now</div></button>
-      ${unsyncedProfiles(pid).map((o) => `<button class="row has-icon" data-action="sync-also" data-id="${o.id}"><div class="row-icon" style="background:var(--indigo)">${icon('users')}</div>
+      <button class="row has-icon" data-action="sync-now"><div class="row-icon">${icon('refresh-cw')}</div><div class="grow title">Sync Now</div></button>
+      ${unsyncedProfiles(pid).map((o) => `<button class="row has-icon" data-action="sync-also" data-id="${o.id}"><div class="row-icon">${icon('users')}</div>
         <div class="grow"><div class="title">Sync ${esc(o.name)} Too</div><div class="subtitle">${esc(o.name)} is only on this device. Uses @${esc(p.sync.login || 'your')} GitHub.</div></div></button>`).join('')}
-      <button class="row has-icon" data-action="sync-add-from-github"><div class="row-icon" style="background:var(--teal)">${icon('user-plus')}</div><div class="grow"><div class="title">Add Profiles from GitHub</div><div class="subtitle">Bring synced profiles from your other devices</div></div>${icon('chevron-right', 'chev')}</button>
-      <button class="row has-icon" data-action="sync-unlink"><div class="row-icon" style="background:var(--red)">${icon('unlink')}</div><div class="grow title" style="color:var(--red)">Stop Syncing on This Device</div></button>
+      <button class="row has-icon" data-action="sync-add-from-github"><div class="row-icon">${icon('user-plus')}</div><div class="grow"><div class="title">Add Profiles from GitHub</div><div class="subtitle">Bring synced profiles from your other devices</div></div>${icon('chevron-right', 'chev')}</button>
+      <button class="row has-icon" data-action="sync-unlink"><div class="row-icon danger">${icon('unlink')}</div><div class="grow title" style="color:var(--red)">Stop Syncing on This Device</div></button>
     </div>
     <p class="footnote">Stored in a secret gist on @${esc(p.sync.login || 'your account')}’s GitHub. Secret gists are unlisted, not encrypted: anyone with the exact link could read the workout data.</p></section>`;
 }
@@ -71,12 +71,12 @@ function tokenSteps(pid) {
   const saved = savedTokens(pid);
   return `
     <ol class="list steps">
-      <li class="row"><span class="step-n rounded">1</span><span class="grow"><b>Create a token on GitHub.</b> Tick only <b>gist</b> and choose an expiry date, for example one year.
+      <li class="row"><span class="step-n fig">1</span><span class="grow"><b>Create a token on GitHub.</b> Tick only <b>gist</b> and choose an expiry date, for example one year.
         <a class="btn btn-tinted sm" style="margin-top:8px" href="${TOKEN_URL}" target="_blank" rel="noopener">${icon('external-link', 'xs')} Open GitHub</a></span></li>
-      <li class="row"><span class="step-n rounded">2</span><span class="grow"><b>Paste it here.</b> It stays on this device and is never put in the gist.
+      <li class="row"><span class="step-n fig">2</span><span class="grow"><b>Paste it here.</b> It stays on this device and is never put in the gist.
         <input class="field" style="margin-top:10px" id="sync-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" value="${esc(ctx.token)}" aria-label="GitHub token"></span></li>
     </ol>
-    ${saved.length ? `<div class="list">${saved.map((t, i) => `<button class="row has-icon" data-action="sync-use-saved" data-i="${i}"><div class="row-icon" style="background:var(--indigo)">${icon('key-round')}</div>
+    ${saved.length ? `<div class="list">${saved.map((t, i) => `<button class="row has-icon" data-action="sync-use-saved" data-i="${i}"><div class="row-icon">${icon('key-round')}</div>
       <div class="grow"><div class="title">Use @${esc(t.login)}’s token</div><div class="subtitle">Already saved for ${esc(t.from)} on this device</div></div></button>`).join('')}</div>` : ''}
     ${ctx.error ? `<div class="sync-error">${icon('triangle-alert', 'sm')}<span>${esc(ctx.error)}</span></div>` : ''}`;
 }
@@ -104,9 +104,9 @@ function chooseView() {
       const p = getProfile(ctx.pid);
       return `<p class="t-callout sec" style="margin:0">These Reps sync files are on @${esc(ctx.login)}’s GitHub. Link ${esc(p?.name || 'this profile')} to one to continue from another device, or start a new file.</p>
         <div class="list">${ctx.found.map((f) => `<button class="row has-icon" data-action="sync-link" data-gist="${esc(f.gistId)}" ${ctx.busy ? 'disabled' : ''}>
-          <div class="row-icon" style="background:var(--green)">${icon('cloud')}</div>
+          <div class="row-icon">${icon('cloud')}</div>
           <div class="grow"><div class="title">${esc(f.name)}</div><div class="subtitle">Updated ${esc(ago(Date.parse(f.updatedAt)))}</div></div>${icon('chevron-right', 'chev')}</button>`).join('')}</div>
-        <div class="list"><button class="row has-icon" data-action="sync-link-new" ${ctx.busy ? 'disabled' : ''}><div class="row-icon" style="background:var(--accent)">${icon('plus')}</div>
+        <div class="list"><button class="row has-icon" data-action="sync-link-new" ${ctx.busy ? 'disabled' : ''}><div class="row-icon">${icon('plus')}</div>
           <div class="grow"><div class="title">New Sync File for ${esc(p?.name || 'this profile')}</div><div class="subtitle">Upload what is on this device</div></div></button></div>
         <p class="footnote">Linking to an existing file merges it with this device: the most recently changed plan wins, and completed days from both are kept.</p>`;
     },
@@ -124,7 +124,7 @@ export function restoreView() {
         const have = new Set(getProfiles().map((p) => p.sync?.gistId).filter(Boolean));
         return `<p class="t-callout sec" style="margin:0">Profiles saved on @${esc(ctx.login)}’s GitHub. Add the ones that train on this device.</p>
           <div class="list">${ctx.found.map((f) => `<button class="row has-icon" data-action="sync-restore-one" data-gist="${esc(f.gistId)}" ${have.has(f.gistId) || ctx.busy ? 'disabled' : ''}>
-            <div class="row-icon" style="background:var(--green)">${icon('cloud')}</div>
+            <div class="row-icon">${icon('cloud')}</div>
             <div class="grow"><div class="title">${esc(f.name)}</div><div class="subtitle">${have.has(f.gistId) ? 'Already on this device' : `Updated ${esc(ago(Date.parse(f.updatedAt)))}`}</div></div>
             ${have.has(f.gistId) ? icon('check', 'sm') : `<span class="accent">${icon('plus')}</span>`}</button>`).join('')}</div>
           <button class="btn btn-filled lg block" data-action="sync-restore-all" ${ctx.busy ? 'disabled' : ''}>${ctx.busy ? 'Adding…' : 'Add All'}</button>`;
@@ -152,7 +152,7 @@ function extraView({ loading = false } = {}) {
       }
       return `<p class="t-callout sec" style="margin:0">These profiles sync to @${esc(ctx.login)} but are not on this device yet.</p>
         <div class="list">${missing.map((f) => `<button class="row has-icon" data-action="sync-restore-one" data-gist="${esc(f.gistId)}" ${ctx.busy ? 'disabled' : ''}>
-          <div class="row-icon" style="background:var(--green)">${icon('cloud')}</div>
+          <div class="row-icon">${icon('cloud')}</div>
           <div class="grow"><div class="title">${esc(f.name)}</div><div class="subtitle">Updated ${esc(ago(Date.parse(f.updatedAt)))}</div></div><span class="accent">${icon('plus')}</span></button>`).join('')}</div>
         <button class="btn btn-filled lg block" data-action="sync-restore-all" ${ctx.busy ? 'disabled' : ''}>${ctx.busy ? 'Adding…' : (missing.length > 1 ? 'Add All' : `Add ${esc(missing[0].name)}`)}</button>`;
     },

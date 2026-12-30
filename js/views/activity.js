@@ -9,17 +9,17 @@ import { LOCALE, todayKey, relativeLabel, fmtShort, fmtMinutes } from '../dates.
 import { getState, update, getDay, isDone } from '../store.js';
 
 export const ACTIVITIES = {
-  yoga: { name: 'Yoga', icon: 'flower-2', color: 'var(--purple)', minutes: 60 },
-  running: { name: 'Running', icon: 'route', color: 'var(--orange)', minutes: 30, distance: true, rate: 'pace' },
-  walking: { name: 'Walking', icon: 'footprints', color: 'var(--green)', minutes: 30, distance: true, rate: 'pace' },
-  hiking: { name: 'Hiking', icon: 'mountain', color: 'var(--brown)', minutes: 90, distance: true },
-  cycling: { name: 'Cycling', icon: 'bike', color: 'var(--blue)', minutes: 45, distance: true, rate: 'speed' },
-  swimming: { name: 'Swimming', icon: 'waves', color: 'var(--cyan)', minutes: 30 },
-  pilates: { name: 'Pilates', icon: 'person-standing', color: 'var(--pink)', minutes: 45 },
-  sport: { name: 'Sport', icon: 'volleyball', color: 'var(--indigo)', minutes: 60, ask: 'Which sport?', placeholder: 'Tennis, football, padel…' },
-  dance: { name: 'Dance', icon: 'music', color: 'var(--red)', minutes: 45 },
-  climbing: { name: 'Climbing', icon: 'mountain-snow', color: 'var(--teal)', minutes: 60 },
-  other: { name: 'Other', icon: 'activity', color: 'var(--gray)', minutes: 30, ask: 'What did you do?', placeholder: 'Gardening, surfing…' },
+  yoga: { name: 'Yoga', icon: 'flower-2', minutes: 60 },
+  running: { name: 'Running', icon: 'route', minutes: 30, distance: true, rate: 'pace' },
+  walking: { name: 'Walking', icon: 'footprints', minutes: 30, distance: true, rate: 'pace' },
+  hiking: { name: 'Hiking', icon: 'mountain', minutes: 90, distance: true },
+  cycling: { name: 'Cycling', icon: 'bike', minutes: 45, distance: true, rate: 'speed' },
+  swimming: { name: 'Swimming', icon: 'waves', minutes: 30 },
+  pilates: { name: 'Pilates', icon: 'person-standing', minutes: 45 },
+  sport: { name: 'Sport', icon: 'volleyball', minutes: 60, ask: 'Which sport?', placeholder: 'Tennis, football, padel…' },
+  dance: { name: 'Dance', icon: 'music', minutes: 45 },
+  climbing: { name: 'Climbing', icon: 'mountain-snow', minutes: 60 },
+  other: { name: 'Other', icon: 'activity', minutes: 30, ask: 'What did you do?', placeholder: 'Gardening, surfing…' },
 };
 
 /** Miles where people usually think in miles, kilometres elsewhere (changeable on the form). */
@@ -51,7 +51,6 @@ export function activityMeta(day) {
 }
 
 export const activityIcon = (day) => ACTIVITIES[day?.activity]?.icon || 'activity';
-export const activityColor = (day) => ACTIVITIES[day?.activity]?.color || 'var(--gray)';
 
 /** The day sheet's card for an activity day. */
 export function activityDayHtml(key, day, s) {
@@ -63,13 +62,13 @@ export function activityDayHtml(key, day, s) {
     <div class="card hero" style="gap:12px">
       <div class="chips">${done ? `<span class="tag green">${icon('check', 'bold')}Completed</span>` : missed ? `<span class="tag">${icon('circle-dashed')}Missed</span>` : `<span class="tag accent">${icon('calendar')}Planned</span>`}<span class="tag">${icon('pencil')}Manual</span></div>
       <div class="act-head">
-        <div class="act-badge" style="background:${activityColor(day)}">${icon(activityIcon(day))}</div>
+        <div class="act-badge">${icon(activityIcon(day))}</div>
         <div style="min-width:0"><div class="t-title2 truncate">${esc(day.title)}</div>${day.title !== ACTIVITIES[day.activity]?.name ? `<div class="t-sub sec">${esc(ACTIVITIES[day.activity]?.name || 'Activity')}</div>` : ''}</div>
       </div>
       <div class="act-stats">
-        <div><b class="rounded num">${esc(dur)}</b><span>Time</span></div>
-        ${dist ? `<div><b class="rounded num">${esc(dist)}</b><span>Distance</span></div>` : ''}
-        ${rate ? `<div><b class="rounded num">${esc(rate)}</b><span>${ACTIVITIES[day.activity].rate === 'speed' ? 'Speed' : 'Pace'}</span></div>` : ''}
+        <div><b class="fig num">${esc(dur)}</b><span>Time</span></div>
+        ${dist ? `<div><b class="fig num">${esc(dist)}</b><span>Distance</span></div>` : ''}
+        ${rate ? `<div><b class="fig num">${esc(rate)}</b><span>${ACTIVITIES[day.activity].rate === 'speed' ? 'Speed' : 'Pace'}</span></div>` : ''}
       </div>
       <div class="hero-actions">
         <button class="btn btn-gray sm" data-action="toggle-done" data-key="${key}">${icon(done ? 'undo-2' : 'check', 'xs')} ${done ? 'Mark as Not Done' : 'Mark as Done'}</button>
@@ -90,7 +89,7 @@ function pickerView(key) {
       <p class="t-callout sec" style="margin:0">${future ? 'Something you will do outside the app. It replaces what is planned for this day.' : 'Something you did outside the app. It counts as this day’s workout.'}</p>
       <div class="act-grid">
         ${Object.entries(ACTIVITIES).map(([id, a]) => `<button class="act-tile" data-action="act-pick" data-key="${key}" data-type="${id}">
-          <span class="act-badge" style="background:${a.color}">${icon(a.icon)}</span><span class="t-headline">${esc(a.name)}</span>
+          <span class="act-badge">${icon(a.icon)}</span><span class="t-headline">${esc(a.name)}</span>
         </button>`).join('')}
       </div>`,
   };
@@ -108,7 +107,7 @@ function formView() {
       const rate = rateText(draft.type, draft.minutes, draft.distance, draft.unit);
       return `
         <div class="act-head">
-          <div class="act-badge lg" style="background:${a.color}">${icon(a.icon)}</div>
+          <div class="act-badge lg">${icon(a.icon)}</div>
           <div><div class="t-title2">${esc(a.name)}</div><div class="t-sub sec">${esc(relativeLabel(draft.key))}</div></div>
         </div>
         ${a.ask ? `<section class="section"><div class="section-head"><div class="section-title">${esc(a.ask)}</div></div>
@@ -116,7 +115,7 @@ function formView() {
         <section class="section"><div class="section-head"><div class="section-title">${future ? 'How long will it be?' : 'How long was it?'}</div></div>
           <div class="list">
             <div class="row"><div class="grow title">Time</div>
-              <div class="value-stepper"><span class="val rounded">${esc(fmtMinutes(draft.minutes * 60))}</span>${stepperHtml('act:min', { canDec: draft.minutes > 5, canInc: draft.minutes < 600, label: 'minutes' })}</div></div>
+              <div class="value-stepper"><span class="val fig">${esc(fmtMinutes(draft.minutes * 60))}</span>${stepperHtml('act:min', { canDec: draft.minutes > 5, canInc: draft.minutes < 600, label: 'minutes' })}</div></div>
           </div>
           <div class="chips">${[15, 30, 45, 60, 90, 120].map((m) => `<button class="chip ${draft.minutes === m ? 'is-on' : ''}" data-action="act-min" data-min="${m}">${fmtMinutes(m * 60)}</button>`).join('')}</div>
         </section>

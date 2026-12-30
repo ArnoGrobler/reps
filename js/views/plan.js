@@ -2,7 +2,7 @@
 
 import { icon } from '../icons.js';
 import { esc, showMenu, alertDialog, toast } from '../ui.js';
-import { EQ, EQUIP_ICON, EQUIP_COLOR } from '../data.js';
+import { EQ, EQUIP_ICON } from '../data.js';
 import { todayKey, addDays, fmt, fmtMonthDay, weekdayLetters, diffDays } from '../dates.js';
 import { getState, update, planProgress, isDone, getDay, planRange } from '../store.js';
 import { GOALS, LEVELS, LOADS, countExercises, weeklySets } from '../generator.js';
@@ -57,7 +57,7 @@ export function renderPlan(s) {
         <div class="sched">
           ${order.map((d, i) => {
             const m = p.schedule[d];
-            return `<div class="sched-day ${m ? 'on' : ''}"><span>${esc(letters[i])}</span><b class="rounded">${m || '–'}</b></div>`;
+            return `<div class="sched-day ${m ? 'on' : ''}"><span>${esc(letters[i])}</span><b class="fig">${m || '–'}</b></div>`;
           }).join('')}
         </div>
         <div class="t-foot sec" style="text-align:center;margin-top:-4px">Minutes per day</div>
@@ -83,10 +83,10 @@ export function renderPlan(s) {
             const done = isDone(k, s);
             const rest = d.type === 'rest';
             return `<button class="row plan-row" data-action="open-day" data-key="${k}">
-              <div class="date-badge ${k === today ? 'today' : ''}"><span>${esc(fmt(k, { weekday: 'short' }))}</span><b class="rounded">${fmt(k, { day: 'numeric' })}</b></div>
+              <div class="date-badge ${k === today ? 'today' : ''}"><span>${esc(fmt(k, { weekday: 'short' }))}</span><b class="fig">${fmt(k, { day: 'numeric' })}</b></div>
               <div class="grow"><div class="title truncate ${rest ? 'sec' : ''}">${esc(rest ? 'Rest Day' : d.title)}</div>
                 <div class="subtitle truncate">${rest ? esc(d.note || 'Recover') : d.type === 'activity' ? esc(activityMeta(d).join(' · ')) : `${Math.round((d.estSec || 0) / 60)} min · ${countExercises(d)} exercises`}</div></div>
-              ${done ? `<span style="color:var(--green)">${icon('circle-check')}</span>` : rest ? `<span class="ter">${icon('moon')}</span>` : ''}
+              ${done ? `<span class="done-ink">${icon('circle-check')}</span>` : rest ? `<span class="ter">${icon('moon')}</span>` : ''}
               ${icon('chevron-right', 'chev')}
             </button>`;
           }).join('')}
@@ -133,7 +133,7 @@ function volumeCard(p, weekStart) {
       ${rows.map(([k, label]) => {
         const v = Math.round(ws[k]);
         const pct = Math.min(1, v / Math.max(target, 1));
-        return `<div class="vol-row"><span class="vol-label">${label}</span><div class="bar"><i style="width:${Math.round(pct * 100)}%;background:${v >= target ? 'var(--green)' : 'var(--orange)'}"></i></div><span class="vol-num rounded num">${v}</span></div>`;
+        return `<div class="vol-row"><span class="vol-label">${label}</span><div class="bar"><i style="width:${Math.round(pct * 100)}%;background:${v >= target ? 'var(--done)' : 'var(--bar)'}"></i></div><span class="vol-num fig num">${v}</span></div>`;
       }).join('')}
       <p class="t-foot sec" style="margin:4px 0 0">Target: at least ${target} hard sets per region a week${p.level === 1 ? ' for beginners' : ', up to about 20'}. ${Object.values(ws).some((v) => v < target) ? 'Short or few sessions limit this; more minutes or another day raises it.' : 'This week meets it.'}</p>
     </div>

@@ -3,7 +3,7 @@
 
 import { icon } from './icons.js';
 import { esc, segmented, switchHtml, stepperHtml, toast } from './ui.js';
-import { EXERCISES, EQUIPMENT, EQUIP_ICON, EQUIP_COLOR, EQ, EX, allowedExercises, mainEquip } from './data.js';
+import { EXERCISES, EQUIPMENT, EQUIP_ICON, EQ, EX, allowedExercises, mainEquip } from './data.js';
 import { todayKey, addDays, dow, fmtMonthDay, fmt, weekdayLetters, startOfWeek, fmtMinutes, LOCALE } from './dates.js';
 import { getState, update } from './store.js';
 import { generatePlan, dailyRoutine, pplCoverage, estimateSeconds, GOALS, LEVELS, LOADS, countExercises } from './generator.js';
@@ -178,7 +178,7 @@ function stepLength() {
       <p class="t-callout sec">${wz.style === 'same' ? 'The same workout repeats for the whole plan. You can change it any time.' : 'Plans run in 4-week blocks. Every 4th week is lighter so you recover.'}</p></div>
     <div class="card big-number">
       <button class="icon-btn big-step" data-action="step" data-id="wiz:weeks" data-dir="-1" aria-label="Fewer weeks" ${wz.weeks <= 1 ? 'disabled' : ''}>${icon('minus')}</button>
-      <div><div class="huge rounded">${wz.weeks}</div><div class="t-headline sec">week${wz.weeks === 1 ? '' : 's'}</div></div>
+      <div><div class="huge fig">${wz.weeks}</div><div class="t-headline sec">week${wz.weeks === 1 ? '' : 's'}</div></div>
       <button class="icon-btn big-step" data-action="step" data-id="wiz:weeks" data-dir="1" aria-label="More weeks" ${wz.weeks >= 24 ? 'disabled' : ''}>${icon('plus')}</button>
     </div>
     <div class="chips" style="justify-content:center">${[4, 6, 8, 12].map((n) => `<button class="chip ${wz.weeks === n ? 'is-on' : ''}" data-action="wiz-weeks" data-weeks="${n}">${n} weeks</button>`).join('')}</div>
@@ -208,7 +208,7 @@ function stepEquipment() {
         const locked = q.id === 'bodyweight';
         const n = EXERCISES.filter((e) => e.equipment.includes(q.id)).length;
         return `<button class="equip-option ${on ? 'is-on' : ''}" data-action="wiz-equip" data-equip="${q.id}" aria-pressed="${on}" ${locked ? 'aria-disabled="true"' : ''}>
-          <div class="equip-badge" style="background:${EQUIP_COLOR[q.id]}">${icon(EQUIP_ICON[q.id] || 'dumbbell')}</div>
+          <div class="equip-badge">${icon(EQUIP_ICON[q.id] || 'dumbbell')}</div>
           <div class="t-headline">${esc(q.name)}</div>
           <div class="t-foot sec">${locked ? 'Always included' : `${n} exercises`}</div>
           <span class="option-check">${icon('check', 'bold')}</span>
@@ -272,18 +272,18 @@ function stepWorkout() {
         <div class="section-head"><div class="section-title">${esc(b.name)}</div><span class="t-foot sec">${esc(blockFormat(b))}</span></div>
         <div class="list">
           ${b.format === 'circuit' && b.kind !== 'warmup' && b.kind !== 'cooldown' ? `<div class="row"><div class="grow title">${b.pair ? 'Sets' : 'Rounds'}</div>
-            <div class="value-stepper"><span class="val rounded">${b.rounds}</span>${stepperHtml(`wiz:rounds:${b.id}`, { canDec: b.rounds > 1, canInc: b.rounds < 10, label: b.pair ? 'sets' : 'rounds' })}</div></div>` : ''}
+            <div class="value-stepper"><span class="val fig">${b.rounds}</span>${stepperHtml(`wiz:rounds:${b.id}`, { canDec: b.rounds > 1, canInc: b.rounds < 10, label: b.pair ? 'sets' : 'rounds' })}</div></div>` : ''}
           ${b.items.map((it) => {
             const ex = EX[it.exId];
             const eq = mainEquip(ex);
             return `<button class="row has-icon" data-action="wiz-ed-item" data-block="${b.id}" data-item="${it.id}">
-              <div class="row-icon" style="background:${EQUIP_COLOR[eq]}">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
+              <div class="row-icon">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
               <div class="grow"><div class="title truncate">${esc(ex?.name || it.exId)}</div><div class="subtitle truncate">${esc(itemRx(it, b))}</div></div>
               ${icon('chevron-right', 'chev')}
             </button>`;
           }).join('')}
           <button class="row has-icon add-row" data-action="wiz-ed-add" data-block="${b.id}">
-            <div class="row-icon" style="background:var(--fill-3);color:var(--accent)">${icon('plus')}</div>
+            <div class="row-icon">${icon('plus')}</div>
             <div class="grow title accent">Add Exercise</div>
           </button>
         </div>
@@ -305,7 +305,7 @@ function stepReview() {
       <p class="t-callout sec">${esc(fmtMonthDay(p.startDate))} – ${esc(fmtMonthDay(addDays(p.startDate, p.weeks * 7 - 1)))}${p.style === 'same' ? ' · Same every day' : ''} · ${esc(GOALS[p.goal].label)} · ${esc(LEVELS[p.level])}${p.equipment.some((q) => q === 'kettlebell' || q === 'dumbbells') ? ` · ${esc(LOADS[p.load || 'moderate'].label)} weights` : ''}</p></div>
     <div class="card plan-card">
       <div class="chips">${p.equipment.map((q) => `<span class="tag">${icon(EQUIP_ICON[q] || 'dumbbell')}${esc(EQ[q]?.name || q)}</span>`).join('')}</div>
-      <div class="sched">${order.map((d, i) => `<div class="sched-day ${p.schedule[d] ? 'on' : ''}"><span>${esc(letters[i])}</span><b class="rounded">${p.schedule[d] || '–'}</b></div>`).join('')}</div>
+      <div class="sched">${order.map((d, i) => `<div class="sched-day ${p.schedule[d] ? 'on' : ''}"><span>${esc(letters[i])}</span><b class="fig">${p.schedule[d] || '–'}</b></div>`).join('')}</div>
     </div>
     <div class="section"><div class="section-head"><div class="section-title">Week 1</div>
       ${p.style === 'same' ? '' : `<button class="section-link" data-action="wiz-shuffle">${icon('shuffle', 'xs')} Shuffle</button>`}</div>
@@ -314,7 +314,7 @@ function stepReview() {
           const d = p.days[k];
           const rest = d.type === 'rest';
           return `<div class="row plan-row">
-            <div class="date-badge"><span>${esc(fmt(k, { weekday: 'short' }))}</span><b class="rounded">${fmt(k, { day: 'numeric' })}</b></div>
+            <div class="date-badge"><span>${esc(fmt(k, { weekday: 'short' }))}</span><b class="fig">${fmt(k, { day: 'numeric' })}</b></div>
             <div class="grow"><div class="title truncate ${rest ? 'sec' : ''}">${esc(rest ? 'Rest Day' : d.title)}</div>
               <div class="subtitle truncate">${rest ? 'Recover' : `${Math.round(d.estSec / 60)} min · ${countExercises(d)} exercises`}</div></div>
           </div>`;

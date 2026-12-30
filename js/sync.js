@@ -4,7 +4,7 @@
 // pushes: the newest plan and settings win, and history merges day by day by timestamp.
 // The GitHub token is stored only in this device's profile list, never in the gist.
 
-import { getProfile, getProfiles, activeProfile, updateProfile, readProfileState, applyRemoteState, onLocalChange } from './store.js';
+import { getProfile, getProfiles, activeProfile, updateProfile, readProfileState, applyRemoteState, onLocalChange, upgradeLook } from './store.js';
 
 const API = 'https://api.github.com';
 export const FILE = 'reps-profile.json';
@@ -114,6 +114,7 @@ const at = (entry) => entry?.at || 0;
  */
 export function mergeStates(local, remote) {
   if (!remote) return local;
+  remote = upgradeLook(remote);
   const lm = local.meta || {};
   const rm = remote.meta || {};
   const resetAt = Math.max(lm.logResetAt || 0, rm.logResetAt || 0);
@@ -136,6 +137,7 @@ export function mergeStates(local, remote) {
       settingsAt: Math.max(lm.settingsAt || 0, rm.settingsAt || 0),
       logResetAt: resetAt,
       cooldowns: Math.max(lm.cooldowns || 0, rm.cooldowns || 0),   // one-time plan upgrade already done
+      look: Math.max(lm.look || 0, rm.look || 0),
     },
   };
 }

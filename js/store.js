@@ -15,8 +15,8 @@ const sessionKey = (pid) => `reps.session.v1.${pid}`;
 export const PROFILE_COLORS = ['orange', 'blue', 'green', 'pink', 'purple', 'indigo', 'mint', 'red'];
 
 export const DEFAULT_SETTINGS = {
-  theme: 'system',      // system | light | dark
-  accent: 'orange',
+  theme: 'dark',        // system | light | dark
+  accent: 'volt',
   weekStart: 1,         // 1 = Monday, 0 = Sunday
   getReady: 10,         // seconds before a timed workout starts
   sound: true,
@@ -30,11 +30,25 @@ export const DEFAULT_SETTINGS = {
 };
 
 function blank() {
-  return { version: 1, settings: { ...DEFAULT_SETTINGS }, plan: null, log: {}, meta: { planAt: 0, settingsAt: 0, logResetAt: 0 } };
+  return { version: 1, settings: { ...DEFAULT_SETTINGS }, plan: null, log: {}, meta: { planAt: 0, settingsAt: 0, logResetAt: 0, look: LOOK } };
+}
+
+/**
+ * One-time move to the dark slate + lime look: profiles saved before it, still on the old
+ * defaults (Auto, orange), switch over. Anything chosen by hand since is left alone.
+ */
+const LOOK = 2;
+export function upgradeLook(saved) {
+  if (!saved || (saved.meta?.look || 0) >= LOOK) return saved;
+  const settings = { ...(saved.settings || {}) };
+  if ((settings.theme || 'system') === 'system') settings.theme = 'dark';
+  if ((settings.accent || 'orange') === 'orange') settings.accent = 'volt';
+  return { ...saved, settings, meta: { ...(saved.meta || {}), look: LOOK } };
 }
 
 export function normalize(saved) {
   if (!saved || saved.version !== 1) return blank();
+  saved = upgradeLook(saved);
   const b = blank();
   return { ...b, ...saved, settings: { ...b.settings, ...(saved.settings || {}) }, log: saved.log || {}, meta: { ...b.meta, ...(saved.meta || {}) } };
 }

@@ -77,6 +77,7 @@ function renderPage(animate = false) {
   page.innerHTML = view.body;
   if (animate) { page.classList.remove('enter'); void page.offsetWidth; page.classList.add('enter'); }
   page.classList.toggle('has-accessory', player.hasAccessory());
+  document.body.dataset.tab = tab;
   document.getElementById('nav-title').textContent = view.title;
   const trailing = view.trailing ?? '';
   const me = activeProfile();
@@ -123,10 +124,10 @@ function applyTheme(s) {
   const root = document.documentElement;
   if (s.settings.theme === 'system') delete root.dataset.theme;
   else root.dataset.theme = s.settings.theme;
-  if (s.settings.accent === 'orange') delete root.dataset.accent;
+  if (s.settings.accent === 'volt') delete root.dataset.accent;
   else root.dataset.accent = s.settings.accent;
   const dark = s.settings.theme === 'dark' || (s.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#000000' : '#F2F2F7');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#22262D' : '#ECEEF1');
 }
 
 /* ---------- Scroll: edge effect + inline title ---------- */

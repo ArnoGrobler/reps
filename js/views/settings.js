@@ -9,7 +9,7 @@ import { syncSectionHtml } from './sync.js';
 import { openWizard } from '../wizard.js';
 import { EXERCISES, VERSION } from '../data.js';
 
-const ACCENTS = [['orange', 'Orange'], ['red', 'Red'], ['pink', 'Pink'], ['purple', 'Purple'], ['indigo', 'Indigo'], ['blue', 'Blue'], ['mint', 'Mint'], ['green', 'Green']];
+const ACCENTS = [['volt', 'Lime'], ['orange', 'Orange'], ['red', 'Red'], ['pink', 'Pink'], ['purple', 'Purple'], ['indigo', 'Indigo'], ['blue', 'Blue'], ['mint', 'Mint'], ['green', 'Green']];
 
 export function settingsView() {
   return {
@@ -17,8 +17,8 @@ export function settingsView() {
     trailing: () => `<button class="icon-btn glass glass-prominent glass-interactive" data-sheet-close aria-label="Done">${icon('check')}</button>`,
     render: () => {
       const st = getState().settings;
-      const sw = (id, label, sub, iconName, color) => `<div class="row has-icon">
-        <div class="row-icon" style="background:${color}">${icon(iconName)}</div>
+      const sw = (id, label, sub, iconName) => `<div class="row has-icon">
+        <div class="row-icon">${icon(iconName)}</div>
         <div class="grow"><div class="title">${esc(label)}</div>${sub ? `<div class="subtitle">${esc(sub)}</div>` : ''}</div>
         ${switchHtml(`set:${id}`, st[id], label)}</div>`;
       const me = activeProfile();
@@ -32,7 +32,7 @@ export function settingsView() {
         <section class="section"><div class="section-head"><div class="section-title">Profiles</div></div>
           <div class="list">
             ${others.map((p) => `<button class="row has-icon" data-action="switch-to" data-id="${p.id}">${avatarHtml(p, 'av-row')}<div class="grow"><div class="title">Switch to ${esc(p.name)}</div></div>${icon('arrow-left-right', 'sm')}</button>`).join('')}
-            <button class="row has-icon" data-action="open-profiles"><div class="row-icon" style="background:var(--indigo)">${icon('users')}</div><div class="grow title">${others.length ? 'All Profiles' : 'Add a Profile'}</div>${icon('chevron-right', 'chev')}</button>
+            <button class="row has-icon" data-action="open-profiles"><div class="row-icon">${icon('users')}</div><div class="grow title">${others.length ? 'All Profiles' : 'Add a Profile'}</div>${icon('chevron-right', 'chev')}</button>
           </div>
         </section>
         ${me ? syncSectionHtml(me.id) : ''}
@@ -48,30 +48,30 @@ export function settingsView() {
         </section>
         <section class="section"><div class="section-head"><div class="section-title">Workout Mode</div></div>
           <div class="list">
-            <div class="row has-icon"><div class="row-icon" style="background:var(--yellow)">${icon('hourglass')}</div>
+            <div class="row has-icon"><div class="row-icon">${icon('hourglass')}</div>
               <div class="grow"><div class="title">Countdown</div><div class="subtitle">Before timed workouts</div></div>
-              <div class="value-stepper"><span class="val rounded">${st.getReady} s</span>${stepperHtml('set:getReady', { canDec: st.getReady > 5, canInc: st.getReady < 30, label: 'countdown seconds' })}</div></div>
-            ${sw('muted', 'Mute', 'Silences beeps and voice. Also on the workout screen', 'volume-x', 'var(--gray)')}
-            ${sw('sound', 'Sounds', 'Beeps for the last 3 seconds', 'volume-2', 'var(--red)')}
-            ${sw('repTick', 'Rep counter tick', 'Soft tick on each counted rep', 'repeat', 'var(--orange)')}
-            ${sw('voice', 'Voice cues', 'Announces each exercise and rest. On iPhone, speech lowers or pauses music', 'mic', 'var(--purple)')}
-            ${sw('haptics', 'Haptics', 'Vibration on supported phones', 'vibrate', 'var(--teal)')}
-            ${sw('wakeLock', 'Keep screen on', 'During a workout', 'smartphone', 'var(--blue)')}
+              <div class="value-stepper"><span class="val fig">${st.getReady} s</span>${stepperHtml('set:getReady', { canDec: st.getReady > 5, canInc: st.getReady < 30, label: 'countdown seconds' })}</div></div>
+            ${sw('muted', 'Mute', 'Silences beeps and voice. Also on the workout screen', 'volume-x')}
+            ${sw('sound', 'Sounds', 'Beeps for the last 3 seconds', 'volume-2')}
+            ${sw('repTick', 'Rep counter tick', 'Soft tick on each counted rep', 'repeat')}
+            ${sw('voice', 'Voice cues', 'Announces each exercise and rest. On iPhone, speech lowers or pauses music', 'mic')}
+            ${sw('haptics', 'Haptics', 'Vibration on supported phones', 'vibrate')}
+            ${sw('wakeLock', 'Keep screen on', 'During a workout', 'smartphone')}
           </div>
         </section>
         <section class="section"><div class="section-head"><div class="section-title">Plan</div></div>
           <div class="list">
-            <button class="row has-icon" data-action="settings-edit-plan"><div class="row-icon" style="background:var(--indigo)">${icon('square-pen')}</div><div class="grow title">Edit Schedule &amp; Equipment</div>${icon('chevron-right', 'chev')}</button>
-            <button class="row has-icon" data-action="settings-new-plan"><div class="row-icon" style="background:var(--accent)">${icon('plus')}</div><div class="grow title">Create New Plan</div>${icon('chevron-right', 'chev')}</button>
+            <button class="row has-icon" data-action="settings-edit-plan"><div class="row-icon">${icon('square-pen')}</div><div class="grow title">Edit Schedule &amp; Equipment</div>${icon('chevron-right', 'chev')}</button>
+            <button class="row has-icon" data-action="settings-new-plan"><div class="row-icon">${icon('plus')}</div><div class="grow title">Create New Plan</div>${icon('chevron-right', 'chev')}</button>
           </div>
         </section>
         <section class="section"><div class="section-head"><div class="section-title">Your Data</div></div>
           <div class="list">
-            <button class="row has-icon" data-action="backup-copy"><div class="row-icon" style="background:var(--green)">${icon('download')}</div><div class="grow"><div class="title">Back Up</div><div class="subtitle">Copy or save your plan and history</div></div></button>
-            <label class="row has-icon tappable" for="restore-file"><div class="row-icon" style="background:var(--blue)">${icon('upload')}</div><div class="grow"><div class="title">Restore from Backup</div><div class="subtitle">Choose a .json backup file</div></div></label>
+            <button class="row has-icon" data-action="backup-copy"><div class="row-icon">${icon('download')}</div><div class="grow"><div class="title">Back Up</div><div class="subtitle">Copy or save your plan and history</div></div></button>
+            <label class="row has-icon tappable" for="restore-file"><div class="row-icon">${icon('upload')}</div><div class="grow"><div class="title">Restore from Backup</div><div class="subtitle">Choose a .json backup file</div></div></label>
             <input type="file" id="restore-file" accept="application/json,.json" hidden>
-            <button class="row has-icon" data-action="erase-all"><div class="row-icon" style="background:var(--red)">${icon('trash-2')}</div><div class="grow title" style="color:var(--red)">Erase ${esc(me?.name || 'Profile')}’s Data</div></button>
-            <button class="row has-icon" data-action="reset-device"><div class="row-icon" style="background:var(--red)">${icon('rotate-ccw')}</div><div class="grow"><div class="title" style="color:var(--red)">Reset This Device</div><div class="subtitle">Remove every profile and start from scratch</div></div></button>
+            <button class="row has-icon" data-action="erase-all"><div class="row-icon danger">${icon('trash-2')}</div><div class="grow title" style="color:var(--red)">Erase ${esc(me?.name || 'Profile')}’s Data</div></button>
+            <button class="row has-icon" data-action="reset-device"><div class="row-icon danger">${icon('rotate-ccw')}</div><div class="grow"><div class="title" style="color:var(--red)">Reset This Device</div><div class="subtitle">Remove every profile and start from scratch</div></div></button>
           </div>
           <p class="footnote">${me?.sync?.gistId ? 'This profile syncs through GitHub. A backup file is still handy as an extra copy.' : 'This profile is stored on this device only. Turn on sync, or back up before switching phones or clearing your browser.'}</p>
         </section>

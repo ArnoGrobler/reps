@@ -7,7 +7,7 @@
 
 import { icon } from '../icons.js';
 import { esc, openSheet, pushSheet, popSheet, refreshSheet, segmented, stepperHtml, switchHtml, alertDialog, toast } from '../ui.js';
-import { EX, allowedExercises, EQUIP_ICON, EQUIP_COLOR, mainEquip, PATTERNS, titleCase, perSideAmount } from '../data.js';
+import { EX, allowedExercises, EQUIP_ICON, mainEquip, PATTERNS, titleCase, perSideAmount } from '../data.js';
 import { fmtShort, dow, LOCALE } from '../dates.js';
 import { getState, update, getDay } from '../store.js';
 import { estimateSeconds, workSeconds, makeItem, alternatives, canDo, titleFor, regenerateDay } from '../generator.js';
@@ -60,7 +60,7 @@ export function dayEditorView(key) {
           <div class="row"><input class="field plain-field" id="ed-title" value="${esc(day.title)}" aria-label="Workout name" maxlength="60"></div>
           <div class="row"><div class="grow"><div class="title">Time available</div>
             <div class="subtitle" style="${over ? 'color:var(--red)' : ''}">Estimated ${est} min${over ? ' · over your time' : ''}</div></div>
-            <div class="value-stepper"><span class="val rounded">${day.minutes} min</span>${stepperHtml('ed:minutes', { canDec: day.minutes > 5, canInc: day.minutes < 120, label: 'minutes' })}</div>
+            <div class="value-stepper"><span class="val fig">${day.minutes} min</span>${stepperHtml('ed:minutes', { canDec: day.minutes > 5, canInc: day.minutes < 120, label: 'minutes' })}</div>
           </div>
         </div>
         ${day.blocks.map((b) => `
@@ -68,25 +68,25 @@ export function dayEditorView(key) {
             <div class="section-head"><div class="section-title">${esc(b.name)}</div><span class="t-foot sec">${esc(blockFormat(b))}</span></div>
             <div class="list">
               ${b.format === 'circuit' && b.kind !== 'warmup' && b.kind !== 'cooldown' ? `<div class="row"><div class="grow title">${b.pair ? 'Sets' : 'Rounds'}</div>
-                <div class="value-stepper"><span class="val rounded">${b.rounds}</span>${stepperHtml(`ed:rounds:${b.id}`, { canDec: b.rounds > 1, canInc: b.rounds < 10, label: 'rounds' })}</div></div>` : ''}
+                <div class="value-stepper"><span class="val fig">${b.rounds}</span>${stepperHtml(`ed:rounds:${b.id}`, { canDec: b.rounds > 1, canInc: b.rounds < 10, label: 'rounds' })}</div></div>` : ''}
               ${b.items.map((it) => {
                 const ex = EX[it.exId];
                 const eq = mainEquip(ex);
                 return `<button class="row has-icon" data-action="ed-item" data-block="${b.id}" data-item="${it.id}">
-                  <div class="row-icon" style="background:${EQUIP_COLOR[eq]}">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
+                  <div class="row-icon">${icon(EQUIP_ICON[eq] || 'dumbbell')}</div>
                   <div class="grow"><div class="title truncate">${esc(ex?.name || it.exId)}</div><div class="subtitle truncate">${esc(itemRx(it, b))}</div></div>
                   ${icon('chevron-right', 'chev')}
                 </button>`;
               }).join('')}
               <button class="row has-icon add-row" data-action="ed-add" data-block="${b.id}">
-                <div class="row-icon" style="background:var(--fill-3);color:var(--accent)">${icon('plus')}</div>
+                <div class="row-icon">${icon('plus')}</div>
                 <div class="grow title accent">Add Exercise</div>
               </button>
             </div>
           </section>`).join('')}
         <div class="list">
-          <button class="row has-icon" data-action="ed-regen"><div class="row-icon" style="background:var(--blue)">${icon('refresh-cw')}</div><div class="grow title">Generate a New Workout</div></button>
-          <button class="row has-icon" data-action="ed-rest"><div class="row-icon" style="background:var(--indigo)">${icon('moon')}</div><div class="grow title">Change to Rest Day</div></button>
+          <button class="row has-icon" data-action="ed-regen"><div class="row-icon">${icon('refresh-cw')}</div><div class="grow title">Generate a New Workout</div></button>
+          <button class="row has-icon" data-action="ed-rest"><div class="row-icon">${icon('moon')}</div><div class="grow title">Change to Rest Day</div></button>
         </div>
         <p class="footnote">Changes save as you go and apply to ${esc(fmtShort(key))} only.</p>`;
     },
@@ -109,7 +109,7 @@ function itemEditorView() {
       const total = circuit ? block.rounds * (per + item.rest) : item.sets * (per + item.rest);
       return `
         <button class="card ex-head pressable" data-action="open-exercise" data-ex="${item.exId}">
-          <div class="equip-badge" style="background:${EQUIP_COLOR[mainEquip(ex)]}">${icon(EQUIP_ICON[mainEquip(ex)] || 'dumbbell')}</div>
+          <div class="equip-badge">${icon(EQUIP_ICON[mainEquip(ex)] || 'dumbbell')}</div>
           <div class="grow" style="min-width:0;text-align:left"><div class="t-headline truncate">${esc(ex?.name)}</div>
             <div class="t-foot sec truncate">${esc(PATTERNS[ex?.pattern] || '')} · ${esc((ex?.muscles || []).map(titleCase).join(', '))}</div></div>
           <span class="tag accent">${icon('circle-play')}Demo</span>
@@ -118,18 +118,18 @@ function itemEditorView() {
           <div class="row"><div class="grow title">Measure by</div>
             ${segmented('ed:mode', [{ value: 'reps', label: 'Reps' }, { value: 'time', label: 'Time' }], item.mode, 'width:150px')}</div>
           ${circuit ? `<div class="row"><div class="grow"><div class="title">${block.pair ? 'Sets' : 'Rounds'}</div><div class="subtitle">${block.pair ? `Set for the ${block.items.length > 2 ? 'tri-set' : 'pair'}` : 'Set for the whole circuit'}</div></div><span class="detail">${block.rounds}</span></div>`
-            : `<div class="row"><div class="grow title">Sets</div><div class="value-stepper"><span class="val rounded">${item.sets}</span>${stepperHtml('ed:sets', { canDec: item.sets > 1, canInc: item.sets < 10, label: 'sets' })}</div></div>`}
+            : `<div class="row"><div class="grow title">Sets</div><div class="value-stepper"><span class="val fig">${item.sets}</span>${stepperHtml('ed:sets', { canDec: item.sets > 1, canInc: item.sets < 10, label: 'sets' })}</div></div>`}
           ${item.mode === 'reps'
-            ? `<div class="row"><div class="grow"><div class="title">Reps</div>${perSideAmount(item, ex) ? `<div class="subtitle">Each side${ex.alternating ? ', alternating' : ''}</div>` : ''}</div><div class="value-stepper"><span class="val rounded">${item.reps}</span>${stepperHtml('ed:reps', { canDec: item.reps > 1, canInc: item.reps < 100, label: 'reps' })}</div></div>`
-            : `<div class="row"><div class="grow"><div class="title">Work time</div>${perSideAmount(item, ex) ? '<div class="subtitle">Each side</div>' : ex?.alternating ? '<div class="subtitle">Alternating sides</div>' : ''}</div><div class="value-stepper"><span class="val rounded">${item.duration} s</span>${stepperHtml('ed:duration', { canDec: item.duration > 5, canInc: item.duration < 600, label: 'seconds' })}</div></div>`}
-          <div class="row"><div class="grow"><div class="title">Rest after</div><div class="subtitle">${circuit ? 'Before the next exercise' : 'Between sets'}</div></div><div class="value-stepper"><span class="val rounded">${item.rest} s</span>${stepperHtml('ed:rest', { canDec: item.rest > 0, canInc: item.rest < 300, label: 'rest seconds' })}</div></div>
+            ? `<div class="row"><div class="grow"><div class="title">Reps</div>${perSideAmount(item, ex) ? `<div class="subtitle">Each side${ex.alternating ? ', alternating' : ''}</div>` : ''}</div><div class="value-stepper"><span class="val fig">${item.reps}</span>${stepperHtml('ed:reps', { canDec: item.reps > 1, canInc: item.reps < 100, label: 'reps' })}</div></div>`
+            : `<div class="row"><div class="grow"><div class="title">Work time</div>${perSideAmount(item, ex) ? '<div class="subtitle">Each side</div>' : ex?.alternating ? '<div class="subtitle">Alternating sides</div>' : ''}</div><div class="value-stepper"><span class="val fig">${item.duration} s</span>${stepperHtml('ed:duration', { canDec: item.duration > 5, canInc: item.duration < 600, label: 'seconds' })}</div></div>`}
+          <div class="row"><div class="grow"><div class="title">Rest after</div><div class="subtitle">${circuit ? 'Before the next exercise' : 'Between sets'}</div></div><div class="value-stepper"><span class="val fig">${item.rest} s</span>${stepperHtml('ed:rest', { canDec: item.rest > 0, canInc: item.rest < 300, label: 'rest seconds' })}</div></div>
         </div>
         <p class="footnote">About ${Math.max(1, Math.round(total / 60))} min for this exercise. In timed mode each ${item.mode === 'reps' ? `rep gets about ${ex?.tempo || 2.5} s` : 'set counts down'}.</p>
         <div class="list">
-          <button class="row has-icon" data-action="ed-swap"><div class="row-icon" style="background:var(--accent)">${icon('shuffle')}</div><div class="grow title">Swap Exercise</div>${icon('chevron-right', 'chev')}</button>
-          <button class="row has-icon" data-action="ed-move" data-dir="-1" ${idx === 0 ? 'disabled style="opacity:.4"' : ''}><div class="row-icon" style="background:var(--gray)">${icon('arrow-up')}</div><div class="grow title">Move Up</div></button>
-          <button class="row has-icon" data-action="ed-move" data-dir="1" ${idx === block.items.length - 1 ? 'disabled style="opacity:.4"' : ''}><div class="row-icon" style="background:var(--gray)">${icon('arrow-down')}</div><div class="grow title">Move Down</div></button>
-          <button class="row has-icon" data-action="ed-remove"><div class="row-icon" style="background:var(--red)">${icon('trash-2')}</div><div class="grow title" style="color:var(--red)">Remove from Workout</div></button>
+          <button class="row has-icon" data-action="ed-swap"><div class="row-icon">${icon('shuffle')}</div><div class="grow title">Swap Exercise</div>${icon('chevron-right', 'chev')}</button>
+          <button class="row has-icon" data-action="ed-move" data-dir="-1" ${idx === 0 ? 'disabled style="opacity:.4"' : ''}><div class="row-icon">${icon('arrow-up')}</div><div class="grow title">Move Up</div></button>
+          <button class="row has-icon" data-action="ed-move" data-dir="1" ${idx === block.items.length - 1 ? 'disabled style="opacity:.4"' : ''}><div class="row-icon">${icon('arrow-down')}</div><div class="grow title">Move Down</div></button>
+          <button class="row has-icon" data-action="ed-remove"><div class="row-icon danger">${icon('trash-2')}</div><div class="grow title" style="color:var(--red)">Remove from Workout</div></button>
         </div>`;
     },
   };
@@ -149,7 +149,7 @@ function swapView() {
       const alts = alternatives(EX[item.exId], allowedExercises(s.settings), equipment);
       const others = allowedExercises(s.settings).filter((e) => e.id !== item.exId && canDo(e, equipment) && !alts.includes(e));
       const row = (e) => `<button class="row has-icon" data-action="ed-swap-to" data-ex="${e.id}">
-        <div class="row-icon" style="background:${EQUIP_COLOR[mainEquip(e)]}">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
+        <div class="row-icon">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
         <div class="grow"><div class="title truncate">${esc(e.name)}</div><div class="subtitle truncate">${esc(PATTERNS[e.pattern])} · ${esc(e.muscles.map(titleCase).join(', '))}</div></div>
       </button>`;
       return `
@@ -178,7 +178,7 @@ function addView() {
       const fit = list.filter((e) => e.roles.includes(role));
       const rest = list.filter((e) => !e.roles.includes(role));
       const row = (e) => `<button class="row has-icon" data-action="ed-add-ex" data-ex="${e.id}">
-        <div class="row-icon" style="background:${EQUIP_COLOR[mainEquip(e)]}">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
+        <div class="row-icon">${icon(EQUIP_ICON[mainEquip(e)] || 'dumbbell')}</div>
         <div class="grow"><div class="title truncate">${esc(e.name)}</div><div class="subtitle truncate">${esc(PATTERNS[e.pattern])} · ${esc(e.muscles.map(titleCase).join(', '))}</div></div>
         <span class="accent">${icon('plus')}</span>
       </button>`;

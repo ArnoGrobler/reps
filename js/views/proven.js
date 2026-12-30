@@ -20,7 +20,7 @@ export function evidenceTag(tpl) {
 /** Cards for the Exercises tab. */
 export function provenSectionHtml(s) {
   return `<section class="section">
-    <div class="section-head"><div class="section-title">Proven Workouts</div><button class="section-link" data-action="open-science">How plans are built</button></div>
+    <div class="section-head"><div class="section-title">Proven Workouts</div><button class="section-link" data-action="open-science">The science</button></div>
     <div class="chips scroll equip-scroll">
       ${TEMPLATES.map((t) => `<button class="equip-card proven-card" data-action="open-template" data-tpl="${t.id}">
         <div class="t-headline">${esc(t.name)}</div>
