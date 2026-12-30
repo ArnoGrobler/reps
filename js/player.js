@@ -6,7 +6,7 @@
 
 import { icon } from './icons.js';
 import { esc, alertDialog, openSheet, closeSheet, toast, sheetOpen } from './ui.js';
-import { EX, EQUIP_ICON, mainEquip, perSideAmount } from './data.js';
+import { EX, perSideAmount } from './data.js';
 import { fmtDuration, fmtMinutes, relativeLabel, todayKey } from './dates.js';
 import { getState, update, getDay, loadSession, saveSession } from './store.js';
 import { flatten, countExercises, estimateSeconds } from './generator.js';
@@ -56,7 +56,6 @@ function begin(mode) {
   cue.unlock();
   const all = flatten(day, EX);
   S.mode = mode;
-  S.effortShort = day.effortShort || '';
   S.steps = all;   // own pace keeps the rests; only the sets are untimed
   S.i = 0;
   S.startedAt = now();
@@ -595,30 +594,26 @@ function repsIn(st, t = now()) {
 function bindStage(root) {
   let from = null;
   root.addEventListener('pointerdown', (e) => {
-    const strip = e.target.closest('.ws-next');
-    if (!root.classList.contains('running') || (!strip && e.target.closest('button, .tk'))) return;
-    from = { id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientX, way: '', strip: root.querySelector('.ws-next') };
+    if (!root.classList.contains('running') || e.target.closest('button, .tk')) return;
+    from = { id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientX, way: '' };
   });
   root.addEventListener('pointermove', (e) => {
     if (!from || e.pointerId !== from.id) return;
     const dx = e.clientX - from.x, dy = e.clientY - from.y;
     if (!from.way && Math.hypot(dx, dy) > 8) { from.way = Math.abs(dx) > Math.abs(dy) ? 'turn' : 'lift'; root.setPointerCapture?.(e.pointerId); }
     if (from.way === 'turn') { stage.rotate((e.clientX - from.last) * -0.55); from.last = e.clientX; }
-    if (from.way === 'lift' && from.strip) { from.strip.style.transition = 'none'; from.strip.style.transform = `translateY(${Math.max(-70, Math.min(0, dy))}px)`; }
   });
   const end = (e) => {
     if (!from || e.pointerId !== from.id) return;
-    const { way, strip, y } = from; from = null;
-    if (strip) { strip.style.transition = ''; strip.style.transform = ''; }
-    if (way) root.dataset.dragged = '1';
-    setTimeout(() => { delete root.dataset.dragged; }, 0);
+    const { way, y } = from; from = null;
     if (way === 'lift' && y - e.clientY > 40 && e.type === 'pointerup') openHowTo();
   };
   root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
 }
 
 /** Instructions for the exercise on screen, then the rest of the workout. */
-function openHowTo(exId = onStage()?.exId) {
+function openHowTo() {
+  const exId = onStage()?.exId;
   if (!exId || sheetOpen()) return;
   // Pause only if something is counting down; an untimed own-pace set keeps the workout clock running
   if (!S.paused && countdownRunning()) togglePause();
@@ -642,7 +637,8 @@ function topBar() {
   const exNo = (S.phase === 'ready' ? S.steps[0] : cur?.kind === 'work' ? cur : S.steps[cur?.next] || cur)?.exerciseNo || 0;
   const total = S.steps.find((x) => x.kind === 'work')?.exerciseTotal || 0;
   return `<header class="ws-top">
-    <button class="icon-btn glass glass-interactive" data-action="pl-min" aria-label="Minimise workout">${icon('chevron-down')}</button>
+    <div class="ws-top-start"><button class="icon-btn glass glass-interactive" data-action="pl-min" aria-label="Minimise workout">${icon('chevron-down')}</button>
+      <button class="icon-btn glass glass-interactive" data-action="pl-howto" aria-label="How to do this exercise">${icon('info')}</button></div>
     <div class="ws-clock"><b class="fig num" data-pl-elapsed aria-label="Workout time">${fmtDuration(elapsedMs() / 1000)}</b><span>${exNo ? `Exercise ${exNo} of ${total}` : esc(S.title)}</span></div>
     <div class="ws-top-end">${muteButton()}<button class="toolbar-pill glass glass-interactive" data-action="pl-end">End</button></div>
   </header>`;
@@ -682,24 +678,16 @@ function selectView() {
   </div>`;
 }
 
-const setName = (st) => (st.sets > 1 ? `${st.circuit ? 'Round' : 'Set'} ${st.set}` : st.name);
-const stepName = (st) => (st.kind === 'rest' ? `${st.active ? st.label : 'Rest'} ${restText(st.sec)}` : setName(st));
 
 function runView() {
   const st = S.steps[S.i];
   const ready = S.phase === 'ready', rest = !ready && st.kind === 'rest', work = !ready && !rest;
   const show = onStage();
   const name = ready ? 'Get Ready' : rest ? (st.active ? st.label : 'Rest') : st.name;
-  const sub = ready || rest ? (show ? `Next: ${show.name}` : 'Last one done')
-    : st.ramp ? 'Light ramp-up set: about half effort'
-    : [st.block, S.effortShort && (st.blockKind === 'main' || st.blockKind === 'finisher') ? S.effortShort : ''].filter(Boolean).join(' · ');
-  const hint = work && S.mode !== 'timed' && st.atTop && st.set === st.sets ? 'Top of your rep range. Next time, go heavier or pick a harder variation.' : '';
   return `${topBar()}
     <div class="ws-head">
       <h1 class="ws-name">${esc(name)}</h1>
-      <div class="ws-sub">${esc(sub)}</div>
       ${trackHtml()}
-      ${hint ? `<div class="ws-hint">${esc(hint)}</div>` : ''}
     </div>
     <div class="ws-room"></div>
     <div class="ws-count">
@@ -707,56 +695,51 @@ function runView() {
       <div class="ws-num fig num" data-pl-big></div>
       <div class="ws-unit" data-pl-small></div>
     </div>
-    ${controls(st, { ready, rest, work })}
-    ${upNext()}`;
+    ${controls(st, { ready, rest, work })}`;
 }
 
-/** Two pills around a lime button: where back and skip take you, and pause (or Done at your own pace). */
-function controls(st, { ready, rest, work }) {
+/** What a skip button says: a small word, where it leads, and a detail. */
+const skipText = (word, to, more = '') => `<small>${esc(word)}</small><b>${esc(to)}</b>${more ? `<span>${esc(more)}</span>` : ''}`;
+
+/** A set as Back and Next name it: just its number while the exercise stays the same, else the exercise too. */
+function nameSet(st, exId) {
+  if (st.exId === exId && st.sets > 1) return [setLabel(st), amountShort(st)];
+  return [st.name, st.sets > 1 ? `${setLabel(st)}${st.perSide ? '' : ` · ${amountShort(st)}`}` : amountShort(st)];   // short enough for one line
+}
+
+function backText() {
+  let j = S.i - 1; while (j > 0 && S.steps[j].kind !== 'work') j--;   // from a rest, the set just finished
+  const to = j >= 0 && S.phase !== 'ready' ? S.steps[j] : null;
+  return to ? skipText('Back', ...nameSet(to, onStage()?.exId)) : skipText('Back', 'Start');
+}
+
+function nextText() {
+  if (S.phase === 'ready') return skipText('Next', ...nameSet(S.steps[0]));
+  if (!workLeftAfter(S.i)) return skipText('Next', 'Finish', 'Last set');
+  const st = S.steps[S.i], after = S.steps[S.i + 1], pause = after.kind === 'rest', to = pause ? S.steps[after.next] : after;
+  const now_ = st.kind === 'work' ? st : [...S.steps.slice(0, S.i)].reverse().find((x) => x.kind === 'work');
+  const [name, detail] = nameSet(to, now_?.exId);
+  return skipText('Next', name, pause ? `after ${restText(after.sec)} ${after.active ? after.label.toLowerCase() : 'rest'}` : detail);
+}
+
+/** The lime button (pause, or Done at your own pace), and under it where Back and Next lead. */
+function controls(st, { ready, work }) {
   const paced = S.mode !== 'timed' && work;
   const timing = !!(S.pacedEndsAt || S.pacedRemaining != null);
-  const pill = (action, small, big, off = false, more = '') => `<button class="ws-pill" data-action="${action}" ${off ? 'disabled' : ''} ${more}><small>${esc(small)}</small><b class="${big.length > 9 ? 'long' : ''}">${esc(big)}</b></button>`;
-  // Back goes to the previous set (from a rest, the set just finished)
-  let j = S.i - 1; while (j > 0 && S.steps[j].kind !== 'work') j--;
-  const backTo = j >= 0 && !ready ? S.steps[j] : null;
-  const after = ready ? S.steps[0] : workLeftAfter(S.i) ? S.steps[S.i + 1] : null;
-  const skip = pill('pl-next', 'Skip to', after ? stepName(after) : 'Finish');
   const pauseBtn = ['pl-pause', S.paused ? 'play' : 'pause', S.paused ? 'Resume' : 'Pause'];
   const main = paced && !timing ? (st.mode === 'time' ? ['pl-timer', 'timer', 'Start the timer'] : ['pl-next', workLeftAfter(S.i) ? 'check' : 'flag', workLeftAfter(S.i) ? 'Done' : 'Finish']) : pauseBtn;
-  const right = !paced ? skip : st.mode === 'time' ? pill('pl-next', 'Mark as', 'Done') : pill('pl-pause', 'Workout', S.paused ? 'Resume' : 'Pause');
-  const c = 2 * Math.PI * 47;
+  const c = 2 * Math.PI * 47, canGoBack = !ready && (S.steps.slice(0, S.i).some((x) => x.kind === 'work') || (S.mode === 'timed' && work));
   return `<footer class="ws-controls">
-    ${pill('pl-prev', 'Back to', backTo ? setName(backTo) : 'Start', !backTo && !(S.mode === 'timed' && work), 'data-pl-back')}
-    <button class="ws-main" data-action="${main[0]}" aria-label="${main[2]}">
-      <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle cx="50" cy="50" r="47" class="val" data-pl-ring data-c="${c.toFixed(2)}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${paced && !timing ? c.toFixed(2) : 0}"/></svg>
-      <span>${icon(main[1], 'lg')}</span>
-    </button>
-    ${right}
+    <div class="ws-row">
+      <button class="ws-main" data-action="${main[0]}" aria-label="${main[2]}">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle cx="50" cy="50" r="47" class="val" data-pl-ring data-c="${c.toFixed(2)}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${paced && !timing ? c.toFixed(2) : 0}"/></svg>
+        <span>${icon(main[1], 'lg')}</span>
+      </button>
+      ${main === pauseBtn ? '' : `<button class="ws-pause" data-action="pl-pause" aria-label="${pauseBtn[2]} the workout">${icon(pauseBtn[1])}</button>`}
+    </div>
+    <button class="ws-skip" data-action="pl-prev" data-pl-back ${canGoBack ? '' : 'disabled'}>${backText()}</button>
+    <button class="ws-skip" data-action="pl-next">${nextText()}</button>
   </footer>`;
-}
-
-/**
- * The next different exercise. More sets of the one on screen show in the set rail instead.
- * During a rest the screen already says what comes next, so this card reads "And Next".
- */
-function upNext() {
-  const st = S.steps[S.i];
-  const ready = S.phase === 'ready';
-  const label = !ready && st?.kind === 'rest' ? 'And Next' : 'Up Next';
-  let target = null;
-  if (ready) target = S.steps[0];
-  else {
-    const shown = st.kind === 'work' ? S.i : st.next;
-    const exId = S.steps[shown]?.exId;
-    for (let j = (shown ?? S.i) + 1; j < S.steps.length; j++) if (S.steps[j].kind === 'work' && S.steps[j].exId !== exId) { target = S.steps[j]; break; }
-  }
-  const row = (ic, name, sub) => `<button class="ws-next" data-action="pl-howto" data-ex="${onStage()?.exId || ''}" aria-label="How to do this exercise. ${label}: ${esc(name)}">
-    <span class="ws-grab"></span><span class="ws-swipe">Swipe up for instructions</span>
-    <span class="ws-next-row"><span class="ws-next-icon">${icon(ic)}</span><span class="grow"><small>${label}</small><b class="truncate">${esc(name)}</b></span><span class="ws-next-sub">${sub}</span></span>
-  </button>`;
-  if (!target) return row('flag', 'Finish', 'Last exercise');
-  // Which set (or round) it is when the move has several: "Set 1 of 3", "Round 2 of 3"
-  return row(EQUIP_ICON[mainEquip(EX[target.exId])] || 'dumbbell', target.name, `${esc(target.sets > 1 ? setLabel(target) : target.block)}<br>${esc(amountShort(target))}`);
 }
 
 /* ---------- Set track ---------- */
@@ -914,7 +897,7 @@ function live() {
 
   if (!timed && work && !(S.pacedEndsAt || S.pacedRemaining != null)) {
     roll(big, String(st.mode === 'time' ? st.duration : st.reps));
-    say(st.mode === 'time' ? 'seconds' : 'reps', st.perSide ? (st.alternating ? 'Each side, alternating' : 'Each side, left first') : '');
+    say(st.mode === 'time' ? 'seconds' : st.ramp ? 'light reps, about half effort' : 'reps', st.perSide ? (st.alternating ? 'Each side, alternating' : 'Each side, left first') : '');
     return;
   }
   const len = !timed && work ? S.pacedTotal : phaseLength(st) * 1000;
@@ -923,7 +906,7 @@ function live() {
   left = len ? Math.min(1, rem / len) : 0;
   if (counting) {
     roll(big, String(currentRep(st, t).inSide));
-    say(`of ${st.reps} reps · ${fmtDuration(secs)}`);
+    say(`of ${st.reps} ${st.ramp ? 'light ' : ''}reps · ${fmtDuration(secs)}`);
   } else {
     roll(big, secs >= 60 ? fmtDuration(secs) : String(secs));
     say(S.phase === 'ready' ? 'until you start' : st.kind === 'rest' ? 'until the next set' : 'seconds left');
@@ -934,7 +917,7 @@ function live() {
   if (fill) fill.style.width = `${((1 - left) * 100).toFixed(1)}%`;
   // Three seconds into a timed set, Back starts this set again
   const back = el.querySelector('[data-pl-back]');
-  if (back && timed && work && t - S.phaseStart > 3000 && !back.dataset.again) { back.dataset.again = '1'; back.disabled = false; back.innerHTML = `<small>Restart</small><b class="truncate">${esc(setName(st))}</b>`; }
+  if (back && timed && work && t - S.phaseStart > 3000 && !back.dataset.again) { back.dataset.again = '1'; back.disabled = false; back.innerHTML = skipText('Restart', st.sets > 1 ? setLabel(st) : st.name); }
 }
 
 /* ---------- Accessory (mini player above the tab bar) ---------- */
@@ -985,7 +968,7 @@ export const actions = {
   'pl-mute': () => toggleMute(),
   'pl-sets': (b) => changeSets(+b.dataset.delta),
   'pl-done': () => { hide(true); S = null; renderAccessory(); },
-  'pl-howto': (b) => { if (!el?.dataset.dragged) openHowTo(b.dataset.ex || undefined); },
+  'pl-howto': () => openHowTo(),
 };
 
 export function onKey(e) {
