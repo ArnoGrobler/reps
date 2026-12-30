@@ -229,6 +229,10 @@ export function applyRemoteState(pid, next) {
 export const loadSession = () => (registry.activeId ? read(sessionKey(registry.activeId)) : null);
 export const saveSession = (s) => { if (registry.activeId) write(sessionKey(registry.activeId), s); };
 
+/** How close the workout figure is shown, on this device: { zoom, pan } */
+export const loadZoom = () => read('reps.zoom.v1');
+export const saveZoom = (view) => write('reps.zoom.v1', view);
+
 /* ---------- Selectors ---------- */
 
 export function getDay(key, s = state) {

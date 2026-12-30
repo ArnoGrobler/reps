@@ -506,7 +506,7 @@ function render() {
   }
   // The stage stays in place from step to step; only what lies over it is redrawn
   if (!el.querySelector('.ws')) {
-    el.innerHTML = '<div class="ws"><div class="ws-stage"></div><div class="ws-ui"></div></div>';
+    el.innerHTML = '<div class="ws"><div class="ws-stage"></div><div class="ws-veil top" aria-hidden="true"><i></i><i></i><i></i></div><div class="ws-veil foot" aria-hidden="true"><i></i><i></i><i></i></div><div class="ws-ui"></div></div>';
     stage.mount(el.querySelector('.ws-stage'));
   }
   el.querySelector('.ws-ui').innerHTML = runView();
@@ -543,7 +543,9 @@ function fit() {
   if (name.scrollWidth > name.clientWidth) { name.classList.add('two'); name.style.fontSize = ''; }
   const all = ui.getBoundingClientRect(), r = room.getBoundingClientRect();
   stage.place({ top: (r.top - all.top + 6) / all.height, bottom: (r.bottom - all.top - 10) / all.height, left: (r.left - all.left) / all.width, right: (r.right - all.left) / all.width });
-  const list = ui.querySelector('.tk-list'), cur = list?.querySelector('.cur, .next');
+  const list = ui.querySelector('.tk-list'), cur = list?.querySelector('.tk-round, .cur, .next'), wide = () => list.scrollWidth > list.clientWidth + 1;
+  list?.classList.remove('tight', 'more');
+  if (list && wide()) { list.classList.add('tight'); if (wide()) list.classList.add('more'); }   // closer together first, then it scrolls
   if (cur) list.scrollLeft = cur.offsetLeft - list.clientWidth / 2 + cur.offsetWidth / 2;
 }
 
@@ -590,25 +592,30 @@ function repsIn(st, t = now()) {
   return Math.min(total - 0.0001, Math.max(0, passed / (st.workSec * 1000) * total));
 }
 
-/** Drag sideways to turn him, swipe up for the instructions. */
+/** Drag sideways to turn him, up to come closer and down to step back. */
 function bindStage(root) {
+  const onHim = (e) => root.classList.contains('running') && !e.target.closest('button, .tk');
+  const closer = (px, x, y) => stage.zoomBy(Math.exp(px / 200), x, y);
   let from = null;
   root.addEventListener('pointerdown', (e) => {
-    if (!root.classList.contains('running') || e.target.closest('button, .tk')) return;
-    from = { id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientX, way: '' };
+    if (from || !onHim(e)) return;
+    from = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, way: '' };
   });
   root.addEventListener('pointermove', (e) => {
     if (!from || e.pointerId !== from.id) return;
     const dx = e.clientX - from.x, dy = e.clientY - from.y;
-    if (!from.way && Math.hypot(dx, dy) > 8) { from.way = Math.abs(dx) > Math.abs(dy) ? 'turn' : 'lift'; root.setPointerCapture?.(e.pointerId); }
-    if (from.way === 'turn') { stage.rotate((e.clientX - from.last) * -0.55); from.last = e.clientX; }
+    if (!from.way && Math.hypot(dx, dy) > 8) { from.way = Math.abs(dx) > Math.abs(dy) ? 'turn' : 'zoom'; root.setPointerCapture?.(e.pointerId); }
+    if (from.way === 'turn') stage.rotate((e.clientX - from.lastX) * -0.55);
+    if (from.way === 'zoom') closer(from.lastY - e.clientY, from.x, from.y);
+    from.lastX = e.clientX; from.lastY = e.clientY;
   });
-  const end = (e) => {
-    if (!from || e.pointerId !== from.id) return;
-    const { way, y } = from; from = null;
-    if (way === 'lift' && y - e.clientY > 40 && e.type === 'pointerup') openHowTo();
-  };
+  const end = (e) => { if (e.pointerId === from?.id) from = null; };
   root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
+  root.addEventListener('wheel', (e) => {   // two fingers on a trackpad, or a mouse wheel
+    if (!onHim(e)) return;
+    e.preventDefault();
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) stage.rotate(e.deltaX * 0.3); else closer(Math.max(-60, Math.min(60, e.deltaY)) * 0.6, e.clientX, e.clientY);
+  }, { passive: false });
 }
 
 /** Instructions for the exercise on screen, then the rest of the workout. */
@@ -756,10 +763,9 @@ function railState(i) {
 
 /**
  * Under the title, only when there is something to count: the sets of this exercise, or the rounds
- * of a circuit or pair. The set you are on fills up as it goes; a finished one gets a tick. The
- * line between two is the rest, with its time. Rounds of several moves show the current round open
- * (its moves A, B, C…) and the others folded into one pill each.
- * − and + remove or add a set (or round) for this workout.
+ * of a circuit or pair, each in its own outline with a clock between them for the rest. The set you
+ * are on fills up as it goes; a finished one gets a tick. Where a round holds several moves, the
+ * round you are in opens up: its number and its moves A, B, C… share one outline.
  */
 function trackHtml() {
   const none = '<div class="tk"></div>';   // keeps its space, so nothing under it moves
@@ -780,7 +786,7 @@ function trackHtml() {
   const link = (a, b) => {
     const rest = group.find((x) => x.i > a.i && x.i < b.i && x.st.kind === 'rest');
     const s = rest ? railState(rest.i) : ['done', 'cur'].includes(railState(b.i)) ? 'done' : 'todo';
-    return `<span class="tk-link ${s}" role="presentation">${rest ? restText(rest.st.sec) : ''}</span>`;
+    return `<span class="tk-link ${s}" role="presentation">${rest ? icon('clock') : ''}</span>`;
   };
   let html;
   if (!rounds) html = work.map((x, k) => `${k ? link(work[k - 1], x) : ''}${pill(x, String(x.st.set), `${circuit ? word : 'Set'} ${x.st.set}`)}`).join('');
@@ -792,53 +798,12 @@ function trackHtml() {
     const curRound = ready ? 1 : showing.round;
     html = byRound.map((xs, k) => {
       const r = k + 1, gap = k ? link(byRound[k - 1][byRound[k - 1].length - 1], xs[0]) : '';
-      if (r === curRound) return `${gap}<span class="tk-round" role="listitem" aria-label="${word} ${r} of ${byRound.length}"><small>${word}<b>${r}</b></small>${xs.map((x) => pill(x, String.fromCharCode(65 + x.st.ii), x.st.name)).join('')}</span>`;
+      if (r === curRound) return `${gap}<span class="tk-round" role="listitem" aria-label="${word} ${r} of ${byRound.length}"><b>${r}</b>${xs.map((x) => pill(x, String.fromCharCode(65 + x.st.ii), x.st.name)).join('')}</span>`;
       const done = !ready && xs.every((x) => x.i < S.i);
       return `${gap}<span class="tk-pill fold ${done ? 'done' : 'todo'}" role="listitem" aria-label="${word} ${r}${done ? ', done' : ''}">${done ? icon('check') : `<b>${r}</b>`}</span>`;
     }).join('');
   }
-  const unit = (circuit ? word : 'set').toLowerCase();
-  const canRemove = first.sets > Math.max(1, ready ? 1 : anchor.set);
-  return `<div class="tk">
-    <button class="tk-btn" data-action="pl-sets" data-delta="-1" aria-label="Remove a ${unit}" ${canRemove ? '' : 'disabled'}>${icon('minus')}</button>
-    <div class="tk-list" role="list" aria-label="${rounds ? `${word}s` : 'Sets'}"><div class="tk-row">${html}</div></div>
-    <button class="tk-btn" data-action="pl-sets" data-delta="1" aria-label="Add a ${unit}" ${first.sets >= 20 ? 'disabled' : ''}>${icon('plus')}</button>
-  </div>`;
-}
-
-/** − / + on the track: change this exercise's sets (or this circuit's rounds) in the day's plan, then rebuild the steps. */
-function changeSets(delta) {
-  const cur = S.phase === 'ready' ? S.steps[0] : S.steps[S.i];
-  const b = getDay(S.key)?.blocks[cur?.bi];
-  if (!cur?.g || !b) return;
-  const circuit = b.format === 'circuit';
-  const total = circuit ? b.rounds : b.items[cur.ii].sets;
-  const next = total + delta;
-  if (next < Math.max(1, S.phase === 'ready' ? 1 : cur.set) || next > 20) return;
-  const keyOf = (st) => `${st.kind}:${st.bi}:${st.ii}:${st.set}`;
-  const key = keyOf(cur);
-  const doneWork = S.steps.slice(0, S.i).filter((x) => x.kind === 'work').length;
-  update((s) => {
-    const d = s.plan.days[S.key];
-    if (circuit) d.blocks[cur.bi].rounds = next; else d.blocks[cur.bi].items[cur.ii].sets = next;
-    d.estSec = estimateSeconds(d, EX);
-  });
-  S.steps = flatten(getDay(S.key), EX);
-  if (S.phase !== 'ready') {
-    const i = S.steps.findIndex((st) => keyOf(st) === key);
-    if (i >= 0) S.i = i;
-    else {
-      // The rest on screen disappeared (its set was the last): move to the next unfinished set
-      const j = S.steps.reduce((acc, st, k) => (acc < 0 && st.kind === 'work' && S.steps.slice(0, k).filter((x) => x.kind === 'work').length === doneWork ? k : acc), -1);
-      if (j < 0) { finish(); return; }
-      S.i = j;
-      if (S.mode === 'timed') startPhase(now(), true); else pacedEnter(now(), true);
-    }
-  }
-  if (settings().haptics) cue.haptic(10);
-  persist();
-  render();
-  renderAccessory();
+  return `<div class="tk"><div class="tk-list" role="list" aria-label="${rounds ? `${word}s` : 'Sets'}"><div class="tk-row">${html}</div></div></div>`;
 }
 
 const setLabel = (st) => (st.sets > 1 ? `${st.circuit ? 'Round' : 'Set'} ${st.set} of ${st.sets}` : st.block);
@@ -966,7 +931,6 @@ export const actions = {
   'pl-add': (b) => addRest(+b.dataset.sec),
   'pl-timer': () => startPacedTimer(),
   'pl-mute': () => toggleMute(),
-  'pl-sets': (b) => changeSets(+b.dataset.delta),
   'pl-done': () => { hide(true); S = null; renderAccessory(); },
   'pl-howto': () => openHowTo(),
 };

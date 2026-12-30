@@ -1102,6 +1102,15 @@ body:has(.player.running)::before { display: none; }
 .ws-man { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 0.6s var(--ease-out); }
 .ws-man.is-in { opacity: 1; }
 .ws-stage.mirror .ws-man { transform: scaleX(-1); }
+/* Up close he reaches behind the title and the count: there he goes out of focus, more and more toward the edge, so they stay easy to read */
+.ws-veil { position: absolute; left: 0; right: 0; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.35s var(--ease-out), visibility 0.35s; }
+.ws-stage.near ~ .ws-veil { opacity: 1; visibility: visible; }
+.ws-veil.top { top: 0; height: calc(var(--head) + 44px); --to: to bottom; }
+.ws-veil.foot { bottom: 0; height: calc(var(--foot) - 24px); --to: to top; }
+.ws-veil i { position: absolute; inset: 0; }
+.ws-veil i:nth-child(1) { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); -webkit-mask-image: linear-gradient(var(--to), #000 78%, transparent); mask-image: linear-gradient(var(--to), #000 78%, transparent); }
+.ws-veil i:nth-child(2) { -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(var(--to), #000 58%, transparent 86%); mask-image: linear-gradient(var(--to), #000 58%, transparent 86%); }
+.ws-veil i:nth-child(3) { background: #15181D; opacity: 0.62; -webkit-mask-image: linear-gradient(var(--to), #000 50%, transparent); mask-image: linear-gradient(var(--to), #000 50%, transparent); }
 .ws-still { position: absolute; left: 0; right: 0; background-repeat: no-repeat; filter: grayscale(1) contrast(1.05) brightness(0.8); display: grid; place-items: center; color: var(--label-4);
   -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 80%, transparent); mask-image: linear-gradient(transparent, #000 16%, #000 80%, transparent); }
 .ws-still.no-photo { filter: none; }
@@ -1121,38 +1130,40 @@ body:has(.player.running)::before { display: none; }
 .ws-name { margin: 0; width: 100%; height: 44px; line-height: 44px; font-size: 40px; white-space: nowrap; overflow: hidden; }
 .ws-name.two { white-space: normal; font-size: 24px; line-height: 22px; }
 
-/* Sets or rounds, left to right, with the rests between them */
-.tk { width: 100%; max-width: 440px; height: 38px; margin-top: 10px; display: flex; align-items: center; gap: 8px; }
-.tk-btn { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--tile); color: var(--label); transition: transform 0.45s var(--spring); }
-.tk-btn:active { transform: scale(0.88); }
-.tk-btn .ic { width: 16px; height: 16px; stroke-width: 2.8; }
-.tk-btn:disabled { opacity: 0.35; }
+/* Sets or rounds, left to right, each in an outline, with a clock for the rest between them */
+.tk { width: 100%; max-width: 440px; height: 42px; margin-top: 10px; display: flex; align-items: center; }
 .tk-list { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; position: relative; }
 .tk-list::-webkit-scrollbar { display: none; }
-.tk-row { width: max-content; min-width: 100%; display: flex; align-items: center; padding: 3px 0; }
+.tk-row { width: max-content; min-width: 100%; display: flex; align-items: center; justify-content: center; }
 .tk-pill {
-  position: relative; flex: 1 0 34px; height: 30px; border-radius: 9px; overflow: hidden; display: grid; place-items: center;
-  background: var(--tile); color: var(--label-2); font-stretch: var(--condensed); font-weight: 800; font-size: 18px; line-height: 1;
+  position: relative; flex: 0 1 64px; min-width: 38px; height: 38px; border-radius: 13px; overflow: hidden; display: grid; place-items: center;
+  background: var(--bg-plain); box-shadow: inset 0 0 0 2px var(--bar); color: var(--label-2); font-stretch: var(--condensed); font-weight: 800; font-size: 19px; line-height: 1;
 }
-.tk-pill.fold { flex: 0 0 28px; }
-.tk-pill .ic { width: 17px; height: 17px; stroke-width: 3.4; }
-.tk-pill.done { background: var(--done); color: var(--on-done); }
+.tk-pill .ic { width: 18px; height: 18px; stroke-width: 3.4; }
+.tk-pill.done { background: var(--done); color: var(--on-done); box-shadow: none; }
 .tk-pill.cur, .tk-pill.next { color: var(--label); box-shadow: inset 0 0 0 2px var(--accent); }
 .tk-pill.next { animation: tk-wait 1.6s ease-in-out infinite; }
 @keyframes tk-wait { 50% { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); } }
 .tk-pill i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .tk-pill b { position: relative; }
-.tk-link {
-  flex: 0 0 auto; min-width: 38px; display: flex; align-items: center; justify-content: center; gap: 3px;
-  font-size: 11px; line-height: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--label-2); --line: var(--bar);
-}
-.tk-link::before, .tk-link::after { content: ''; flex: 1; min-width: 4px; height: 3px; border-radius: 2px; background: var(--line); }
+.tk-link { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; color: var(--label-2); --line: var(--bar); }
+.tk-link::before, .tk-link::after { content: ''; flex: none; width: 7px; height: 2px; border-radius: 1px; background: var(--line); }
+.tk-link .ic { width: 15px; height: 15px; stroke-width: 2.4; }
 .tk-link.done { --line: var(--done); }
 .tk-link.cur { --line: var(--rest); color: var(--rest-text); }
-.tk-round { flex: 1 0 auto; display: flex; align-items: center; gap: 4px; }
-.tk-round .tk-pill { flex: 1 0 30px; }
-.tk-round small { flex: none; display: flex; flex-direction: column; align-items: center; font-size: 10px; line-height: 11px; font-weight: 800; text-transform: uppercase; font-stretch: var(--condensed); letter-spacing: 0; color: var(--label-2); margin-right: 2px; }
-.tk-round small b { font-size: 17px; line-height: 17px; color: var(--label); }
+.tk-list.tight .tk-link { padding: 0 2px; gap: 3px; }
+.tk-list.tight .tk-link::before, .tk-list.tight .tk-link::after { width: 3px; }
+.tk-list.more { -webkit-mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent); }
+.tk-list.more .tk-row { padding: 0 22px; }
+/* The open round: its number and its moves in one outline */
+.tk-round { flex: 0 0 auto; height: 42px; padding: 0 5px 0 13px; border-radius: 15px; background: var(--bg-plain); box-shadow: inset 0 0 0 2px var(--accent); display: flex; align-items: center; gap: 5px; }
+.tk-round > b { margin-right: 6px; font-stretch: var(--condensed); font-weight: 800; font-size: 21px; line-height: 1; color: var(--label); }
+.tk-round .tk-pill { flex: 0 0 32px; min-width: 32px; height: 32px; border-radius: 10px; font-size: 17px; background: var(--tile); box-shadow: none; }
+.tk-list.tight .tk-round { padding: 0 4px 0 11px; gap: 4px; }
+.tk-round .tk-pill.done { background: var(--done); }
+.tk-round .tk-pill.cur { background: color-mix(in srgb, var(--accent) 26%, var(--tile)); }
+.tk-round .tk-pill.next { animation-name: tk-wait-in; }
+@keyframes tk-wait-in { 50% { background: color-mix(in srgb, var(--accent) 40%, var(--tile)); } }
 
 /* The big number */
 .ws-room { flex: 1; min-height: 60px; width: 100%; }
